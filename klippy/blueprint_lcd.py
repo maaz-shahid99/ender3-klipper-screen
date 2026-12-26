@@ -12,7 +12,7 @@
 #                                 -> {cancelled}, once the printer has let go
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import base64, functools, logging, re
+import base64, functools, logging, math, re, sys
 
 CHUNK = 40           # a Klipper message holds 64 bytes in all; never exceed it
 WINDOW_MARGIN = 64
@@ -31,9 +31,13 @@ BACKGROUND = 0x7fffffff00000000
 # reports the temperature once a second while it waits. An ordinary command
 # error raised there ends the whole procedure the normal way: the probe is put
 # away, the motors stay in step and no restart is needed.
+# A macro is also stopped between two of its commands. Its long moves and waits
+# are handed over in short pieces, so that they can end early too: the nozzle
+# slows down the normal way. Nothing of this touches the lines of a print.
 CANCELLED = "Cancelled on the screen"
 TEMPERATURES = re.compile(r'^[A-Z]\d*:-?[\d.]+ /')
 SAFE_Z = 10.
+PIECE = .25          # seconds of a long move or wait in a macro
 
 def guarded(func):
     @functools.wraps(func)
@@ -80,7 +84,9 @@ class BlueprintLCD:
         self.usable = False
         self.clients = {}
         self.knob = None
-        self.cancel = False
+        self.cancel = self.stopped = False
+        self.depth = 0
+        self.modes = None
         self.send_cmd = self.beep_cmd = self.query_cmd = None
         self.pump_timer = self.reactor.register_timer(self._pump)
         self.mcu.register_config_callback(self._build_config)
@@ -290,14 +296,104 @@ class BlueprintLCD:
                                             self._move_end)
         self.printer.lookup_object('gcode').register_output_handler(
             self._output)
+        # Once every module is ready: they still change these themselves
+        self.reactor.register_callback(self._watch_macros)
+
+    def _stop(self):
+        self.stopped = True
+        raise self.printer.command_error(CANCELLED)
 
     def _move_end(self, hmove):
         if self.cancel:
-            raise self.printer.command_error(CANCELLED)
+            self._stop()
 
     def _output(self, msg):
         if self.cancel and TEMPERATURES.match(msg):
-            raise self.printer.command_error(CANCELLED)
+            self._stop()
+
+    @guarded
+    def _watch_macros(self, eventtime):
+        self.gcode = self.printer.lookup_object('gcode')
+        self.gcode_move = self.printer.lookup_object('gcode_move')
+        self.toolhead = self.printer.lookup_object('toolhead')
+        self.move_class = sys.modules[type(self.toolhead).__module__].Move
+        self.run_lines = self.gcode._process_commands
+        self.move = self.gcode_move.move_with_transform
+        handlers = self.gcode.ready_gcode_handlers
+        self.wait = handlers.get('G4')
+        self.gcode._process_commands = self._commands
+        self.gcode_move.move_with_transform = self._long_move
+        if getattr(self.wait, '__name__', '') == 'cmd_G4':
+            handlers['G4'] = self._long_wait
+
+    def _commands(self, commands, need_ack=True):
+        if need_ack:   # typed in a terminal, where every line needs its answer
+            return self.run_lines(commands, need_ack)
+        if not self.depth:
+            self.modes = (self.gcode_move.absolute_coord,
+                          self.gcode_move.allow_absolute_extrude)
+        self.depth += 1
+        try:
+            for line in commands:
+                if self.cancel:
+                    self.printer.send_event("gcode:command_error")
+                    self._stop()
+                self.run_lines([line], need_ack)
+        finally:
+            self.depth -= 1
+            if not self.depth:
+                # Only this script was meant, not one that waits in line
+                self.cancel = False
+                if self.stopped:
+                    # A macro may have left these changed, and a print that
+                    # waits in line starts right after this
+                    self.stopped = False
+                    (self.gcode_move.absolute_coord,
+                     self.gcode_move.allow_absolute_extrude) = self.modes
+
+    def _in_macro(self):
+        return self.depth > 1 and not self._printing()
+
+    def _pieces(self, start, end, speed):
+        """How many pieces for this move. One if Klipper would refuse it: then
+        it must see the whole move, before anything has moved."""
+        try:
+            th = self.toolhead
+            move = self.move_class(th, start, end, speed)
+            if move.is_kinematic_move:
+                th.kin.check_move(move)
+            for i, axis in enumerate(th.get_extra_axes()[3:]):
+                if move.axes_d[i + 3]:
+                    axis.check_move(move, i + 3)
+            # Filament alone stops between pieces, so take longer ones
+            return int(math.ceil(move.min_move_t / (
+                PIECE if move.is_kinematic_move else 4. * PIECE)))
+        except Exception:
+            return 1
+
+    def _long_move(self, newpos, speed):
+        if not self._in_macro():
+            return self.move(newpos, speed)
+        end = list(newpos)
+        start = list(self.gcode_move.position_with_transform())
+        n = self._pieces(start, end, speed)
+        for i in range(1, n):
+            if self.cancel:
+                self._stop()
+            self.move([a + (b - a) * i / n for a, b in zip(start, end)], speed)
+        if self.cancel:
+            self._stop()
+        self.move(end, speed)
+
+    def _long_wait(self, gcmd):
+        delay = gcmd.get_float('P', 0., minval=0.) / 1000.
+        if delay <= 2. * PIECE or not self._in_macro():
+            return self.wait(gcmd)
+        n = int(math.ceil(delay / PIECE))
+        for i in range(n):
+            if self.cancel:
+                self._stop()
+            self.toolhead.dwell(delay / n)
 
     def _printing(self):
         now = self.reactor.monotonic()
@@ -320,6 +416,7 @@ class BlueprintLCD:
         gcode = self.printer.lookup_object('gcode')
         mutex = gcode.get_mutex()
         self.cancel = busy = mutex.test()
+        self.stopped = False
         try:
             with mutex:   # ours as soon as the running command has ended
                 self.cancel = False

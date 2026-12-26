@@ -1,4 +1,9 @@
 # Changelog
+## TJC 6 (27 December 2026)
+Restart Klipper after this update. The mainboard does not need new firmware.
+- Cancel also stops a macro that only moves or waits, within about two seconds. Before, it went on until its last command. Relative or absolute positioning is put back as it was.
+- Now and then one byte of the screen's answer arrives damaged. Such an answer is now understood, and when one is missing the program asks again before it draws the whole page again.
+
 ## TJC 5 (27 December 2026)
 Restart Klipper after this update. The mainboard does not need new firmware.
 - Cancel: the old temperatures and height map are now put back inside Klipper, before the next command. Before, a print that was started from the computer at the same moment could lose its bed heating.

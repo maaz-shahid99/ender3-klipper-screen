@@ -49,6 +49,12 @@ UPDATE = frame(0x3D)
 ANSWER = b'\xaa\x00OK'   # what the screen says to HELLO, once it has drawn everything before it
 
 
+def answered(heard):
+    """Now and then one byte of the answer arrives damaged. The screen says nothing else, so six of the eight are enough."""
+    a = ANSWER + TAIL
+    return ANSWER in heard or any(sum(x == y for x, y in zip(heard[i:i + 8], a)) >= 6 for i in range(len(heard) - 7))
+
+
 def pieces(data, size=1500):
     """Cut between commands, into pieces of about this many bytes."""
     out, i = [], 0
