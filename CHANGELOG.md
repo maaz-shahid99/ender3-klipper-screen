@@ -1,4 +1,10 @@
 # Changelog
+## TJC 5 (27 December 2026)
+Restart Klipper after this update. The mainboard does not need new firmware.
+- Cancel: the old temperatures and height map are now put back inside Klipper, before the next command. Before, a print that was started from the computer at the same moment could lose its bed heating.
+- The screen no longer stands still for several seconds after Klipper itself was stuck.
+- A second screen program started by hand no longer paints over the first. When it ends, the first one has the screen again.
+
 ## TJC 4 (27 December 2026)
 Faults found by trying to break the program on purpose.
 - Move: a distance turned for one axis could be sent to another axis when it was changed while the first move was still running.

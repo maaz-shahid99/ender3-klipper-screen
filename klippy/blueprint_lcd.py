@@ -8,7 +8,8 @@
 # API: blueprint_lcd/subscribe {response_template}  -> events
 #      blueprint_lcd/send {data: base64}            -> {queued}
 #      blueprint_lcd/beep {ms}
-#      blueprint_lcd/cancel  -> {cancelled}, once the printer has let go
+#      blueprint_lcd/cancel {heaters: {name: target}, mesh: name}
+#                                 -> {cancelled}, once the printer has let go
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import base64, functools, logging, re
@@ -155,6 +156,10 @@ class BlueprintLCD:
             return
         self.confirmed = params['sent']
         self.last_progress = eventtime
+        if (self.sent - self.confirmed) & MASK > MASK >> 1:
+            # Bytes from before a "No connection" page went out after we had
+            # started counting again. Never let the difference go below zero
+            self.sent = self.confirmed
         if params['dropped'] != self.dropped:
             # Should never happen; if it does, repaint instead of guessing
             lost = (params['dropped'] - self.dropped) & MASK
@@ -229,17 +234,28 @@ class BlueprintLCD:
     # ---- API ----
     @guarded
     def _emit(self, event):
-        for cid, (conn, template) in list(self.clients.items()):
-            if conn.is_closed():
-                del self.clients[cid]
-                continue
-            conn.send(dict(template, params=event))
+        owner = self._owner()
+        if owner is not None:
+            owner[0].send(dict(owner[1], params=event))
+
+    def _owner(self):
+        """One screen, one owner: the program that came last. When it leaves,
+        the one before it has the screen again."""
+        while self.clients:
+            cid = list(self.clients)[-1]
+            if not self.clients[cid][0].is_closed():
+                return self.clients[cid]
+            del self.clients[cid]
+            self.queue = bytearray()
+        return None
 
     @guarded_api
     def _wh_subscribe(self, web_request):
         conn = web_request.get_client_connection()
         template = web_request.get_dict('response_template', {})
-        self.clients = {id(conn): (conn, template)}   # one screen, one owner
+        self.clients = {k: c for k, c in self.clients.items()
+                        if c[0] is not conn and not c[0].is_closed()}
+        self.clients[id(conn)] = (conn, template)
         self.queue = bytearray()
         web_request.send({'usable': self.usable, 'rate_idle': self.rate_idle,
                           'rate_printing': self.rate_print})
@@ -249,6 +265,10 @@ class BlueprintLCD:
         data = base64.b64decode(web_request.get_str('data'))
         if not self.usable:
             raise web_request.error("blueprint_lcd: screen relay not available")
+        owner = self._owner()
+        if owner is None or owner[0] is not web_request.get_client_connection():
+            raise web_request.error("blueprint_lcd: another program has the"
+                                    " screen")
         if len(self.queue) + len(data) > MAX_QUEUE:
             raise web_request.error("blueprint_lcd: queue full")
         self.queue += data
@@ -294,6 +314,9 @@ class BlueprintLCD:
             raise web_request.error("blueprint_lcd: a print is running")
         if self.cancel:
             raise web_request.error("blueprint_lcd: already cancelling")
+        heaters = {str(k): float(v) for k, v
+                   in web_request.get_dict('heaters', {}).items()}
+        mesh = web_request.get_str('mesh', '')
         gcode = self.printer.lookup_object('gcode')
         mutex = gcode.get_mutex()
         self.cancel = busy = mutex.test()
@@ -301,10 +324,35 @@ class BlueprintLCD:
             with mutex:   # ours as soon as the running command has ended
                 self.cancel = False
                 if busy and not self.printer.is_shutdown():
+                    # Before anyone else gets a turn: a print that waits in
+                    # line sets its own temperatures, and those must stay
+                    if not self._printing():
+                        self._put_back(gcode, heaters, mesh)
                     self._tidy_up(gcode)
         finally:
             self.cancel = False
         web_request.send({'cancelled': busy})
+
+    def _put_back(self, gcode, heaters, mesh):
+        """Heaters go back down to what they were, never up. A height map that
+        the procedure put away is loaded again."""
+        now = self.reactor.monotonic()
+        lines = []
+        for name, target in heaters.items():
+            o = self.printer.lookup_object(name, None)
+            if o is not None and o.get_status(now).get('target', 0.) > target:
+                lines.append('SET_HEATER_TEMPERATURE HEATER=%s TARGET=%.1f'
+                             % (name.split()[-1], max(0., target)))
+        o = self.printer.lookup_object('bed_mesh', None)
+        if o is not None and mesh and '"' not in mesh:
+            st = o.get_status(now)
+            if not st.get('profile_name') and mesh in st.get('profiles', {}):
+                lines.append('BED_MESH_PROFILE LOAD="%s"' % mesh)
+        for line in lines:
+            try:
+                gcode.run_script_from_command(line)
+            except self.printer.command_error as e:
+                logging.info("blueprint_lcd: after cancel: %s", e)
 
     def _tidy_up(self, gcode):
         """Leave the nozzle clear of the bed."""

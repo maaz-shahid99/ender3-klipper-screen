@@ -221,10 +221,8 @@ class App:
         self.cancelling = True; was = self.top; wait = S.Working(self, 'Cancelling', 'Ends after this move. Nothing else to do.', stop=False); self.go(wait); before = self.before
         async def work():
             try:
-                await self.k.call('blueprint_lcd/cancel', {}, 180)
-                put = ['SET_HEATER_TEMPERATURE HEATER=%s TARGET=%d' % (h, t or 0) for h, t, now in (('heater_bed', before[0], self.P.bed[1]), ('extruder', before[1], self.P.nozzle[1])) if (t or 0) < (now or 0)] if before else []
-                if before and before[2] in (self.P.g('bed_mesh', 'profiles') or {}) and not self.P.g('bed_mesh', 'profile_name'): put.append('BED_MESH_PROFILE LOAD="%s"' % before[2])
-                if put: await self.gcode('\n'.join(put))
+                # The add-on puts everything back itself: a print that waits in line starts right after, and must keep its own temperatures
+                await self.k.call('blueprint_lcd/cancel', {'heaters': {'heater_bed': before[0] or 0, 'extruder': before[1] or 0}, 'mesh': before[2]} if before else {}, 180)
             except Closed: pass
             except Refused as e:
                 log.info('cancel: %s', e)
@@ -352,6 +350,7 @@ class App:
         try:
             f = await self.web.get('/server/files/list?root=gcodes'); f = sorted(f, key=lambda x: -x['modified']); new = {x['path']: (x['modified'], x.get('size')) for x in f}
             for p in [p for p, m in self.marks.items() if new.get(p) != m]:   # another file under the same name
+                if (getattr(self.part, 'name', None) or ('',))[0] == p: self.part.name = None   # drawn again, also when the size is the same
                 self.P.meta.pop(p, None); self.asked = {x for x in self.asked if x != p and not (isinstance(x, tuple) and x[1][0] == p)}; self.photos = {k: v for k, v in self.photos.items() if k[0] != p}
             self.marks = new; self.P.files = f; self.touch()
             h = await self.web.get('/server/history/list?limit=200&order=asc'); self.hist = {j['filename']: j['total_duration'] for j in h['jobs'] if j['status'] == 'completed'}
@@ -601,9 +600,10 @@ class App:
     async def put(self):
         """The screen can hold about 4000 bytes that it has not drawn yet, and loses what comes on top of that without a word.
         So every piece ends with a question, and the next one waits for the answer."""
+        if not self.line: return   # two answers at once
         b = self.line.pop(0) + d.HELLO; self.piece += 1; self.size = len(b); self.last_send = time.time()
         try: await self.k.call('blueprint_lcd/send', {'data': base64.b64encode(b).decode()})
-        except (Closed, Refused) as e: log.info('send: %s', e); self.painter.reset(); self.free(); await asyncio.sleep(.5)
+        except (Closed, Refused) as e: log.info('send: %s', e); self.painter.reset(); self.free(); await asyncio.sleep(5 if 'another program' in str(e) else .5)
 
     def next_piece(self, n):
         if self.idle or n != self.piece: return

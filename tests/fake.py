@@ -76,6 +76,9 @@ class Fake:
                 elif m == 'blueprint_lcd/cancel':
                     self.log.append(m); await asyncio.sleep(1.2)
                     if self.off: self.off.set()
+                    for h, x in p.get('heaters', {}).items():
+                        if self.st.get(h, {}).get('target', 0) > x: await self.gcode('SET_HEATER_TEMPERATURE HEATER=%s TARGET=%d' % (h, x))
+                    if p.get('mesh') in self.st['bed_mesh'].get('profiles', {}) and not self.st['bed_mesh'].get('profile_name'): await self.gcode('BED_MESH_PROFILE LOAD="%s"' % p['mesh'])
                     res = {'cancelled': True}
                 elif m in self.stuck: self.log.append(m); await asyncio.sleep(3600)
                 else: self.log.append(m); res = {}
