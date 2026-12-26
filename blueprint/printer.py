@@ -39,7 +39,9 @@ def paper(w, h, gx, gy):
 
 def blueprint_photo(png, w, h, gx, gy):
     """Recolour a slicer preview so it belongs on the blueprint."""
-    im = Image.open(io.BytesIO(png)).convert('RGBA'); bb = im.getchannel('A').getbbox() or (0, 0) + im.size; im = im.crop(bb)
+    im = Image.open(io.BytesIO(png))
+    if im.width * im.height > 4000000: raise ValueError('picture too large')   # 4 bytes of memory for every dot
+    im = im.convert('RGBA'); bb = im.getchannel('A').getbbox() or (0, 0) + im.size; im = im.crop(bb)
     k = min(w / im.width, h / im.height); im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
     a = im.getchannel('A'); g = ImageOps.autocontrast(im.convert('L'), cutoff=1, mask=a.point(lambda v: 255 if v > 128 else 0) if a.getbbox() else None)
     col = ImageOps.colorize(g, '#0F3A80', '#CFE3FF', '#2A62BC'); ox, oy = (w - im.width) // 2, (h - im.height) // 2
@@ -125,7 +127,8 @@ def clock(t=None): return time.strftime('%H:%M', time.localtime(t))
 
 def pretty(fn):
     import re
-    n = os.path.basename(fn).rsplit('.', 1)[0]; n = re.split(r'_0\.\d+mm|_\d+h\d+m|_PLA|_PETG', n)[0]; n = re.sub(r'[_]+', ' ', n).strip(); return n[:1].upper() + n[1:]
+    import unicodedata
+    n = ''.join(c for c in unicodedata.normalize('NFKD', os.path.basename(fn).replace('ß', 'ss')) if not unicodedata.combining(c)).rsplit('.', 1)[0]; n = re.split(r'_0\.\d+mm|_\d+h\d+m|_PLA|_PETG', n)[0]; n = re.sub(r'[_]+', ' ', n).strip(); return n[:1].upper() + n[1:]
 
 
 class Printer:

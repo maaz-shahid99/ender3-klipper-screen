@@ -14,13 +14,15 @@ async def serve(app, port):
 
     async def handle(r, w):
         try:
-            line = (await r.readline()).decode().split(); host = ''
+            line = (await r.readline()).decode().split(); host = org = ''
             while True:
                 h = await r.readline()
                 if h in (b'\r\n', b''): break
                 if h.lower().startswith(b'host:'): host = h[5:].strip().decode()
+                if h.lower().startswith(b'origin:'): org = h[7:].strip().decode()
             u = urllib.parse.urlparse(line[1]); q = dict(urllib.parse.parse_qsl(u.query)); body, ct = b'', 'text/plain'
             if host.split(':')[0] not in ('127.0.0.1', 'localhost'): raise ValueError('host')
+            if org and org != 'http://' + host: raise ValueError('another website')
             if u.path == '/': body, ct = HTML, 'text/html'
             elif u.path == '/screen': b = io.BytesIO(); app.panel.view().save(b, 'PNG'); body, ct = b.getvalue(), 'image/png'
             elif u.path == '/wait':

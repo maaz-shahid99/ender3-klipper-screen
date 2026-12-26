@@ -41,7 +41,7 @@ class Fake:
             elif c == 'M221': self.put(gcode_move={'extrude_factor': S('S') / 100})
             elif c == 'M106': self.put(fan={'speed': S('S') / 255})
             elif c == 'SET_HEATER_TEMPERATURE': self.put(**{a['HEATER']: {'target': float(a['TARGET'])}})
-            elif c == 'SET_GCODE_OFFSET': z = self.st['gcode_move']['homing_origin'][2] + float(a['Z_ADJUST']); self.put(gcode_move={'homing_origin': [0, 0, z, 0]})
+            elif c == 'SET_GCODE_OFFSET': z = float(a['Z']) if 'Z' in a else self.st['gcode_move']['homing_origin'][2] + float(a['Z_ADJUST']); self.put(gcode_move={'homing_origin': [0, 0, z, 0]})
             elif c == 'SET_PRESSURE_ADVANCE': self.put(extruder={'pressure_advance': float(a['ADVANCE'])})
             elif c == 'SET_VELOCITY_LIMIT': self.put(toolhead={'max_' + {'ACCEL': 'accel', 'VELOCITY': 'velocity'}[k]: float(v) for k, v in a.items()})
             elif c == 'G1' and '=' not in ln:

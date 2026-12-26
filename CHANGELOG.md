@@ -1,4 +1,20 @@
 # Changelog
+## TJC 4 (27 December 2026)
+Faults found by trying to break the program on purpose.
+- Move: a distance turned for one axis could be sent to another axis when it was changed while the first move was still running.
+- Load and Unload stop for good when their page is left. Before, they could go on later, even in a print.
+- A press counts only for the button that was selected when the knob went down. For 0.7 seconds after a page changed by itself a press does nothing. Turning while the knob is down is ignored.
+- Pause shows "Pausing" at once, and a second press can no longer resume the print.
+- Questions that start a movement, save or cancel now start on the safe answer.
+- Z nudge: Undo pressed twice no longer goes too far, the 0.5 mm limit holds, and Forget really forgets.
+- Tune: changes are dropped when the print has ended, and Undo no longer puts back what the file itself changed.
+- Heating for a print, drying and loading no longer switch each other off by accident. The drying time survives a restart of the screen program.
+- A printer fault is never hidden by sleep.
+- A file uploaded again under the same name is read again. Files with very many arcs, objects printed one at a time and vase mode show the right layers.
+- Mistakes in blueprint.conf and odd answers from Moonraker no longer stop the program.
+- The preview in a browser takes no commands from other web sites, and never starts an update.
+- uninstall.sh removes only its own lines and refuses while a print is running.
+
 ## TJC 3 (26 December 2026)
 - Fixed: drawings stayed broken when the knob was turned while a page was still being drawn. The screen holds about 4000 bytes that it has not drawn yet and silently loses the rest. Now every piece ends with a question to the screen, and the next piece waits for the answer. No answer: the page is drawn again.
 - tests/weak.py tests this with a pretend screen that has the same limits, tests/shake.py turns the knob at random on every page.

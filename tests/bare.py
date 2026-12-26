@@ -4,6 +4,7 @@ import asyncio, logging, os, random, sys
 R = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); sys.path[:0] = [R, os.path.join(R, 'tests')]
 import fake
 from blueprint.app import App, settings
+import blueprint.app; blueprint.app.CALM = 0   # this test presses at once
 from blueprint.panel import Panel
 from blueprint import screens as S
 errs = []

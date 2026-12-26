@@ -47,6 +47,10 @@ def wrap(s, n):
     for part in s.split('\n'):
         ln = ''
         for w in part.split(' '):
+            while len(w) > n > 4:   # longer than a line, like a file path: break it
+                k = n - len(ln) - 1 if ln else n
+                if k < 5: out.append(ln); ln = ''; continue
+                out.append((ln + ' ' if ln else '') + w[:k]); ln, w = '', w[k:]
             if ln and len(ln) + 1 + len(w) > n: out.append(ln); ln = w
             else: ln = (ln + ' ' + w) if ln else w
         out.append(ln)

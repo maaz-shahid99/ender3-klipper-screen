@@ -10,9 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct { float x1, y1, x2, y2, z; uint32_t off; uint8_t kind; } Seg; // kind 2 = outer wall
+typedef struct { float x1, y1, x2, y2, z; uint32_t off; uint8_t kind, mark; } Seg; // kind 2 = outer wall, mark = first after a layer comment
 typedef struct {
     Seg *s; int n, cap;
+    int run;                           // layers of the tallest object
     int *lay, nlay, laycap;            // first segment of each layer (by height)
     float box[5];                      // x0 y0 x1 y1 height
     // view
@@ -31,6 +32,7 @@ static float num(const char **p) {
     if (*c == '-') { neg = 1; c++; } else if (*c == '+') c++;
     while (*c >= '0' && *c <= '9') v = v * 10 + (*c++ - '0');
     if (*c == '.') { c++; while (*c >= '0' && *c <= '9') { v += (*c++ - '0') * f; f *= .1; } }
+    if (!(v < 1e9)) v = 1e9;
     *p = c; return neg ? -v : v;
 }
 static int starts(const char *a, const char *b) { return !strncmp(a, b, strlen(b)); }
@@ -44,7 +46,7 @@ Part *part_load(const char *path) {
     FILE *f = fopen(path, "rb"); if (!f) return 0;
     Part *p = calloc(1, sizeof *p); if (!p) { fclose(f); return 0; }
     char ln[1024]; float X = 0, Y = 0, Z = 0, E = 0; int absE = 1, absX = 1, kind = -1, body = 0; uint32_t off = 0;
-    int typed = 0;
+    int typed = 0, mark = 0, marks = 0;
     while (fgets(ln, sizeof ln, f)) {
         size_t len = strlen(ln); off += len; const char *c = ln;
         while (*c == ' ') c++;
@@ -59,7 +61,7 @@ Part *part_load(const char *path) {
                     || starts(k, "wipe tower") || starts(k, "prime tower")) kind = -1;
                 else if (starts(k, "external") || starts(k, "outer wall") || starts(k, "wall-outer") || starts(k, "overhang")) kind = 2;
                 else kind = 1;
-            } else if (starts(c, ";LAYER_CHANGE") || starts(c, ";LAYER:")) { body = 1; if (!typed) kind = 2; }
+            } else if (starts(c, ";LAYER_CHANGE") || starts(c, ";LAYER:")) { body = 1; mark = 1; if (!typed) kind = 2; }
             continue;
         }
         if (*c == 'M') { if (starts(c, "M83")) absE = 0; else if (starts(c, "M82")) absE = 1; continue; }
@@ -77,6 +79,7 @@ Part *part_load(const char *path) {
                 else if (a == 'I') ci = v; else cj = v;
             }
         }
+        if (!(fabsf(nx) < 1e4f && fabsf(ny) < 1e4f && fabsf(nz) < 1e4f && fabsf(ci) < 1e5f && fabsf(cj) < 1e5f)) continue; // no printer goes there
         if (g == 92) { if (he) E = e; X = nx; Y = ny; Z = nz; continue; }
         float de = he ? (absE ? e - E : e) : 0; if (he && absE) E = e;
         if (de > 0 && body && kind > 0 && (nx != X || ny != Y)) {
@@ -84,24 +87,30 @@ Part *part_load(const char *path) {
             if (g >= 2) { // arcs (OrcaSlicer "arc fitting")
                 r = hypotf(ci, cj); a0 = atan2f(-cj, -ci); float a1 = atan2f(ny - Y - cj, nx - X - ci); da = a1 - a0;
                 if (g == 2 && da >= 0) da -= 2 * M_PI; if (g == 3 && da <= 0) da += 2 * M_PI;
-                parts = (int)(fabsf(da) * r / .8f) + 1; if (parts > 64) parts = 64;
+                int most = p->n < 1000000 ? 64 : p->n < 2500000 ? 8 : 3; // 28 bytes each
+                float q = fabsf(da) * r / .8f; parts = q < most ? (int)q + 1 : most;
             }
             float px = X, py = Y;
             for (int k = 1; k <= parts; k++) {
                 float qx = nx, qy = ny;
                 if (parts > 1 && k < parts) { qx = X + ci + r * cosf(a0 + da * k / parts); qy = Y + cj + r * sinf(a0 + da * k / parts); }
+                if (p->n >= 6000000) { fclose(f); part_free(p); return 0; } // too large to draw on a small computer
                 if (p->n == p->cap) {
                     int nc = p->cap ? p->cap * 3 / 2 : 65536; Seg *t = realloc(p->s, (size_t)nc * sizeof *t);
                     if (!t) { fclose(f); part_free(p); return 0; } p->s = t; p->cap = nc;
                 }
-                p->s[p->n++] = (Seg){px, py, qx, qy, nz, off, (uint8_t)kind}; px = qx; py = qy;
+                p->s[p->n++] = (Seg){px, py, qx, qy, nz, off, (uint8_t)kind, (uint8_t)mark}; marks += mark; mark = 0; px = qx; py = qy;
             }
         }
         X = nx; Y = ny; Z = nz;
     }
     fclose(f);
     if (!p->n) { part_free(p); return 0; }
-    float *b = p->box; b[0] = b[1] = 1e9; b[2] = b[3] = -1e9; float lz = -1;
+    float *b = p->box; b[0] = b[1] = 1e9; b[2] = b[3] = -1e9; float lz = -1e9f; int byz = 0, use = 0, run = 0;
+    // A new height is a layer, and much lower again is the next object.
+    // A spiral has no steps in height: there only the slicer's comments tell.
+    for (int i = 0; i < p->n; i++) { float z = p->s[i].z; if (z > lz + .03f || z < lz - 1) { byz++; lz = z; } }
+    use = marks > 1 && byz > marks * 3 / 2; lz = -1e9f;
     for (int i = 0; i < p->n; i++) {
         Seg *s = p->s + i;
         for (int k = 0; k < 2; k++) {
@@ -109,7 +118,8 @@ Part *part_load(const char *path) {
             if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y;
         }
         if (s->z > b[4]) b[4] = s->z;
-        if (s->z > lz + .001f) { // printing goes up: every new height is a layer
+        if (!i || (use ? s->mark : s->z > lz + .03f || s->z < lz - 1)) {
+            run = s->z < lz - 1 ? 1 : run + 1; if (run > p->run) p->run = run;
             if (p->nlay == p->laycap) { p->laycap = p->laycap ? p->laycap * 2 : 1024; int *t = realloc(p->lay, p->laycap * sizeof *t); if (!t) { part_free(p); return 0; } p->lay = t; }
             p->lay[p->nlay++] = i; lz = s->z;
         }
@@ -246,7 +256,7 @@ int part_view(Part *p, float az, float el, int maxw, int maxh, int ss, float *o)
     p->S = fminf((maxw * ss - 8) / dx, (maxh * ss - 8) / dy);
     p->ow = (int)(dx * p->S + 8 + ss - 1) / ss; p->oh = (int)(dy * p->S + 8 + ss - 1) / ss; if (p->ow > maxw) p->ow = maxw; if (p->oh > maxh) p->oh = maxh;
     p->w = p->ow * ss; p->h = p->oh * ss; p->vx0 = x0; p->vy1 = y1;
-    float lz = p->nlay > 1 ? p->box[4] / p->nlay : .2f; p->lh = lz * 1.6f * p->ce * p->S; if (p->lh < 1) p->lh = 1;
+    float lz = p->run > 1 ? p->box[4] / p->run : .2f; p->lh = lz * 1.6f * p->ce * p->S; if (p->lh < 1) p->lh = 1;
     p->top = (int)(.5f * p->S * (p->se > .6f ? p->se : .6f) + .5f); if (p->top < 1) p->top = 1;
     float L = hypotf(.5f, .6f); p->light[0] = -.5f / L; p->light[1] = -.6f / L;
     free(p->id); free(p->ghost); free(p->edge); size_t n = (size_t)p->w * p->h;

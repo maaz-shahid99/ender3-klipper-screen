@@ -147,7 +147,7 @@ class Files(Screen):
         items = []
         for f in fs: m = a.want_meta(f['path']) if False else P.meta.get(f['path']) or {}; e = m.get('estimated_time'); items.append((f['path'], pretty(f['path']), hm(e).replace(' ', '') if e else '', lambda f=f: a.go(File(a, f['path']))))
         p.start = fs[0]['path']; p.sel = p.sel or p.start; p.top_back(self.back)
-        cur = p.sel if any(p.sel == f['path'] for f in fs) else (fs[0]['path'] if p.sel is None else self.old.get('f', fs[0]['path'])); self.old['f'] = cur; m = a.want_meta(cur); i = [f['path'] for f in fs].index(cur)
+        have = {f['path'] for f in fs}; cur = p.sel if p.sel in have else self.old.get('f') if p.sel is not None and self.old.get('f') in have else fs[0]['path']; self.old['f'] = cur; m = a.want_meta(cur); i = [f['path'] for f in fs].index(cur)
         for f in fs[max(0, self.off - 1):self.off + 7]: a.want_meta(f['path'])
         p.text(12, 12, '%d of %d' % (i + 1, len(fs)), 1, LINE)
         # Previews are large: while the knob is turning keep the last one, and fetch the new one when it rests
@@ -201,7 +201,7 @@ class Print(Screen):
                 p.line([(w.right, top), (262, top)], LINE); p.line([(w.right, w.base), (262, w.base)], LINE); p.dimv(256, top, w.base)
                 if m == 'paused': p.text(164, 176, 'Paused', 4, YELLOW, align='right', w=84); p.text(164, 208, '%.1f mm' % w.z, 1, WHITE, align='right', w=84); art.hot(p, 208, 130, YELLOW, 1.2, 2)
                 else:
-                    ty = min(max(now + 4, top + 34), w.base - 58); p.text(168, top + 12, '%.1f' % w.height, 1, LINE, align='right', w=82); p.line([(163, now), (196, now)], YELLOW)
+                    ty = max(now + 4 if now + 64 < w.base else now - 62, top + 34); p.text(168, top + 12, '%.1f' % w.height, 1, LINE, align='right', w=82); p.line([(163, now), (196, now)], YELLOW)
                     if w.base - now > 20: p.dimv(176, now, w.base, YELLOW)
                     p.text(184, ty, '%.1f' % w.z, 3, YELLOW); p.text(184, ty + 24, 'Layer', 1); p.text(184, ty + 40, w.layer, 2)
                 p.picture(w.x, w.y, w.pic)
@@ -213,9 +213,9 @@ class Print(Screen):
                 if m == 'paused': p.text(12, 6, 'Paused', 3, YELLOW)
                 p.text(12, 262, '%.1f mm' % w.z, 3, YELLOW); p.text(12, 292, 'Layer %d of %d' % (w.layer, w.layers), 2)
         if m == 'paused':
-            job_cells(p, P, WHITE, ('Paused for', hm(time.time() - self.paused_at))); p.acts([('r', 'Resume', lambda: a.job('resume', 'Resuming')), ('f', 'Filament', lambda: a.go(Filament(a))), ('c', 'Cancel', self.cancel)])
+            job_cells(p, P, WHITE, ('Paused for', hm(time.time() - self.paused_at))); self.acts(p, [('r', 'Resume', lambda: a.job('resume', 'Resuming')), ('f', 'Filament', lambda: a.go(Filament(a))), ('c', 'Cancel', self.cancel)])
         else:
-            job_cells(p, P); p.acts([('p', 'Pause', lambda: a.job('pause', 'Pausing')), ('t', 'Tune', lambda: a.go(Tune(a))), ('s', 'Sleep', a.sleep), ('c', 'Cancel', self.cancel)])
+            job_cells(p, P); self.acts(p, [('p', 'Pause', lambda: a.job('pause', 'Pausing')), ('t', 'Tune', lambda: a.go(Tune(a))), ('s', 'Sleep', a.sleep), ('c', 'Cancel', self.cancel)])
 
     def heat(self, p):
         P = self.P; (n, nt), (b, bt) = P.nozzle, P.bed; bed_ok = bt == 0 or b >= bt - 1.5; noz_ok = nt > 150 and n >= nt - 2; art.hot(p, 136, 128, YELLOW if not noz_ok else WHITE, 1.7, 2); art.bed(p, 36, 156, 201); not bed_ok and art.warmth(p, 196)
@@ -224,7 +224,11 @@ class Print(Screen):
         for i, (a, ok, eta) in enumerate(st):
             c = WHITE if ok else YELLOW if first else LINE; p.text(14, 300 + i * 32, a, 2, c); p.text(14, 300 + i * 32, 'Ready' if ok else (eta or 'Now') if first else 'Next', 2, c, align='right', w=244)
             if not ok: first = False
-        p.acts([('c', 'Cancel', self.cancel)])
+        self.acts(p, [('c', 'Cancel', self.cancel)])
+
+    def acts(self, p, items):
+        """An order was given and the printer has not followed it yet: say so, and take no second one."""
+        a = self.a; p.acts([('w', a.job_busy, None), ('e', 'Emergency stop', a.ask_stop)] if a.job_busy else items)
 
     def cancel(self):
         dur = self.P.g('print_stats', 'print_duration'); self.a.go(Confirm(self.a, 'Cancel print?', "%s of printing will be lost. A cancelled print can't be resumed." % hm(dur) if dur > 60 else "A cancelled print can't be resumed.", 'Cancel it', lambda: self.a.job('cancel', 'Cancelling'), 'Keep going'))
@@ -244,20 +248,20 @@ class Finished(Screen):
         if y == 262: p.text(12, 262, pretty(f['file'])[:25], 2); p.grid2([('Took', hm(f['dur']), 0), ('Filament', '%d g' % round(f['g']) if f['g'] else '%.1f m' % (f['mm'] / 1000), 0), ('Nozzle', '%d°' % round(P.nozzle[0]), 0), ('Bed', '%d°' % round(P.bed[0]), 0)], 288, 58); p.text(12, 408, 'Wait for the bed to cool' if P.bed[0] > 40 else 'Ready to take off', 1, LINE)
         else: p.grid2([('Took', hm(f['dur']), 0), ('Bed', '%d°%s' % (round(P.bed[0]), ', wait' if P.bed[0] > 40 else ''), 0)], 340, 58); p.text(12, 408, pretty(f['file'])[:30], 1, LINE)
         p.acts([('d', 'Done', a.home), ('a', 'Print again', lambda: a.go(File(a, f['file'])))])
-    def forget(self): self.a.nudge = 0; self.sel = None
+    def forget(self): a = self.a; a.set_offset(a.z_offset() - a.nudge); self.sel = None
     def back(self): self.a.home()
 
 
 # ---------------------------------------------------------------- tuning
 class Tune(Screen):
-    def __init__(self, a): super().__init__(a); self.start = self.snap()
+    def __init__(self, a): super().__init__(a); self.start = self.snap(); self.mine = set()
     def snap(self): P = self.P; return {'speed': P.g('gcode_move', 'speed_factor', 1) * 100, 'flow': P.g('gcode_move', 'extrude_factor', 1) * 100, 'fan': P.g('fan', 'speed') * 100, 'nozzle': P.nozzle[1], 'bed': P.bed[1]}
     SPEC = {'speed': ('Speed', '%', 50, 150, 1, 'M220 S%d'), 'flow': ('Flow', '%', 80, 120, 1, 'M221 S%d'), 'fan': ('Fan', '%', 0, 100, 5, 'M106 S%d'), 'nozzle': ('Nozzle', '°', 150, 245, 1, 'SET_HEATER_TEMPERATURE HEATER=extruder TARGET=%d'), 'bed': ('Bed', '°', 0, 100, 1, 'SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=%d')}
     def spec(self, k):
         n, u, lo, hi, st, g = self.SPEC[k]; return n, u, lo, self.P.top_temp('extruder' if k == 'nozzle' else 'heater_bed') if k in ('nozzle', 'bed') else hi, st, g
     def has(self): return [k for k in self.SPEC if not (k == 'bed' and 'heater_bed' not in self.P.cfg or k == 'fan' and 'fan' not in self.P.cfg)]
     def edit(self, k):
-        n, u, lo, hi, st, g = self.spec(k); return Edit(lambda: self.snap()[k], lambda v: self.a.tune(k, g % (round(v * 2.55) if k == 'fan' else round(v))), st, lo, hi, live=True)
+        n, u, lo, hi, st, g = self.spec(k); return Edit(lambda: self.snap()[k], lambda v: (self.mine.add(k), self.a.tune(k, g % (round(v * 2.55) if k == 'fan' else round(v)), v)), st, lo, hi, live=True)
     def draw(self, p):
         v = dict(self.snap()); v.update({k: x for k, x in self.a.pending.items() if k in v}); k = p.sel if p.sel in self.SPEC else self.old.get('k', 'speed'); self.old['k'] = k
         if self.editing and p.sel == k: v[k] = self.a.value
@@ -269,23 +273,22 @@ class Tune(Screen):
         if self.editing: p.fill(0, 436, 272, 44, NAVY); p.text(12, 448, 'Turn, then press to keep', 2, LINE)
         else: p.acts([('k', 'Keep', self.back), ('u', 'Undo', self.undo), ('m', 'More', lambda: self.a.go(Advanced(self.a)))])
     def undo(self):
-        now = self.snap()
-        for k, v in self.start.items():
-            if round(now[k]) != round(v): self.edit(k).set(v)
+        for k in list(self.mine): self.edit(k).set(self.start[k])   # not what the print itself changed
+        self.mine.clear()
 
 
 class Nudge(Screen):
     """Live nozzle height. Saved only after the print, because saving restarts Klipper."""
     step = .01
     def __init__(self, a): super().__init__(a); self.z0 = self.z()
-    def z(self): return self.P.g('gcode_move', 'homing_origin', [0, 0, 0, 0])[2]
+    def z(self): return self.a.z_offset()
     def move(self, v):
-        if abs(self.z() + v) > .5: return self.a.notice('That is far', 'More than 0.5 mm from the saved height. Run the paper test instead.')
-        self.a.run('SET_GCODE_OFFSET Z_ADJUST=%.3f MOVE=%d' % (v, 1 if self.P.homed() else 0)); self.a.nudge = round(self.a.nudge + v, 3)
+        if abs(self.z() + v) > .5 and abs(self.z() + v) > abs(self.z()): return self.a.notice('That is far', 'More than 0.5 mm from the saved height. Run the paper test instead.')
+        self.a.set_offset(self.z() + v)
     def draw(self, p):
         z = self.z(); s = '%.3f' % z if abs(z) > .0005 else '0.000'; p.text(14, 12, 'Nozzle height', 2, LINE); p.num(12, 34, s, 'mm'); art.hot(p, 136, 222, WHITE, 2, 2); art.bed(p, 20, 238, 233); p.fill(40, 231, 95, 7, YELLOW); p.line([(150, 222), (226, 222)], LINE); p.line([(150, 238), (226, 238)], LINE); p.line([(214, 202), (214, 221)], YELLOW, 2); p.line([(214, 258), (214, 239)], YELLOW, 2)
         o = self.P.probe('z_offset'); p.para(12, 266, ('Closer to the bed than' if z < -.0005 else 'Farther from the bed than' if z > .0005 else 'Same as') + ' your saved %s' % ('%.3f mm' % o if o else 'height'), 2, WHITE)
-        st = self.step; p.rows([('c', 'Closer', '-%.3g' % st, lambda: self.move(-st)), ('f', 'Farther', '+%.3g' % st, lambda: self.move(st)), ('s', 'Step', '%.3g mm' % st, self.cyc)], 322, 38); p.acts([('k', 'Keep', self.back), ('u', 'Undo', lambda: self.move(round(self.z0 - self.z(), 3)))])
+        st = self.step; p.rows([('c', 'Closer', '-%.3g' % st, lambda: self.move(-st)), ('f', 'Farther', '+%.3g' % st, lambda: self.move(st)), ('s', 'Step', '%.3g mm' % st, self.cyc)], 322, 38); p.acts([('k', 'Keep', self.back), ('u', 'Undo', lambda: self.a.set_offset(self.z0))])
     def cyc(self): Nudge.step = {.01: .025, .025: .05, .05: .005, .005: .01}[self.step]
 
 
@@ -294,7 +297,7 @@ class Advanced(Screen):
         P, a = self.P, self.a; pa = P.g('extruder', 'pressure_advance'); rl = P.g('firmware_retraction', 'retract_length'); rs = P.g('firmware_retraction', 'retract_speed'); ac = P.g('toolhead', 'max_accel'); ve = P.g('toolhead', 'max_velocity'); V = {'pa': pa, 'rl': rl, 'rs': rs, 'ac': ac, 've': ve}; V.update({k: x for k, x in a.pending.items() if k in V})
         if self.editing and p.sel in V: V[p.sel] = a.value
         p.head('Plastic and motion', 'Until the next restart'); p.line([(40, 190), (40, 104), (44, 92), (56, 88), (120, 88)], BLUE, 11); p.line([(160, 190), (160, 90), (166, 88), (240, 88)], YELLOW, 11); p.dash((40, 190), (40, 88)); p.dash((40, 88), (120, 88)); p.text(56, 140, 'Low', 1, LINE); p.text(178, 140, '%.2f' % V['pa'], 1, YELLOW); p.text(12, 206, 'Corners by pressure adv.', 1, LINE)
-        E = lambda k, g, st, lo, hi: Edit(lambda: V[k], lambda v: a.tune(k, g(v)), st, lo, hi)
+        E = lambda k, g, st, lo, hi: Edit(lambda: V[k], lambda v: a.tune(k, g(v), v), st, lo, hi)
         r = [('pa', 'Pressure adv.', '%.2f' % V['pa'], E('pa', lambda v: 'SET_PRESSURE_ADVANCE ADVANCE=%.3f' % v, .01, 0, 1.5))]
         if 'firmware_retraction' in P.s and P.s['firmware_retraction']: r += [('rl', 'Retraction', '%.1f mm' % V['rl'], E('rl', lambda v: 'SET_RETRACTION RETRACT_LENGTH=%.2f' % v, .1, 0, 8)), ('rs', 'Retract speed', '%d mm/s' % V['rs'], E('rs', lambda v: 'SET_RETRACTION RETRACT_SPEED=%d UNRETRACT_SPEED=%d' % (v, v), 1, 5, 60))]
         r += [('ac', 'Acceleration', '%d' % V['ac'], E('ac', lambda v: 'SET_VELOCITY_LIMIT ACCEL=%d' % v, 100, 100, P.setting('printer', 'max_accel', 3000))), ('ve', 'Max speed', '%d mm/s' % V['ve'], E('ve', lambda v: 'SET_VELOCITY_LIMIT VELOCITY=%d' % v, 10, 10, P.setting('printer', 'max_velocity', 300)))]
@@ -313,43 +316,46 @@ class Filament(Screen):
 
 
 class Insert(Screen):
-    def __init__(self, a): super().__init__(a); a.warm(a.conf['load_temp'])
+    def __init__(self, a): super().__init__(a); self.was = self.P.nozzle[1]; a.warm(a.conf['load_temp'])
     def draw(self, p):
         n, nt = self.P.nozzle; t = max(nt, self.a.conf['load_temp']); art.spool(p, 76, 96, 52); p.fill(180, 74, 57, 49, BLUE, WHITE); p.arc(198, 98, 11); p.arc(221, 98, 8); p.line([(76, 44), (100, 46), (122, 62), (140, 84), (156, 96), (172, 98)], YELLOW, 3); p.line([(162, 90), (172, 98), (162, 106)], YELLOW, 3)
-        p.text(12, 184, 'Put filament in', 5); p.para(12, 226, 'Cut the tip at an angle. Squeeze the lever and push it in until you feel the gear grip.'); p.cell(0, 336, 272, 60, 'Nozzle, to %d°' % t, '%d°, %s' % (round(n), 'ready' if n > t - 4 else 'heating'), 4, YELLOW); p.acts([('s', 'Start', lambda: (self.a.back(), self.a.go(Feed(self.a, 'load')))), ('b', 'Back', self.stop)])
-    def stop(self): self.a.cool(); self.a.back()
+        p.text(12, 184, 'Put filament in', 5); p.para(12, 226, 'Cut the tip at an angle. Squeeze the lever and push it in until you feel the gear grip.'); p.cell(0, 336, 272, 60, 'Nozzle, to %d°' % t, '%d°, %s' % (round(n), 'ready' if n > t - 4 else 'heating'), 4, YELLOW); p.acts([('s', 'Start', lambda: (self.a.back(), self.a.go(Feed(self.a, 'load', self.was)))), ('b', 'Back', self.stop)])
+    def stop(self): self.a.cool(self.was); self.a.back()
     back = stop
 
 
 class Feed(Screen):
     """Loads or unloads in short steps, so Stop works at any moment."""
-    def __init__(self, a, way): super().__init__(a); self.way, self.mm, self.on = way, 0, True; self.total = a.conf['load_mm']; a.warm(a.conf['load_temp']); a.spawn(self.work())
+    def __init__(self, a, way, was=None): super().__init__(a); self.was = self.P.nozzle[1] if was is None else was; self.job = self.P.job; self.way, self.mm, self.on = way, 0, True; self.total = a.conf['load_mm']; a.warm(a.conf['load_temp']); a.spawn(self.work())
     def frac(self): return self.mm / self.total
     def draw(self, p):
         n, nt = self.P.nozzle; cold = self.on and self.mm == 0 and n < nt - 4; f = self.frac(); art.path(p, f if self.way == 'load' else 1 - f)
         p.para(12, 120, 'Heating first' if cold else 'Pushing plastic to the nozzle' if self.way == 'load' else 'Pulling the plastic out', 1, LINE, 136); p.num(12, 236, '%d' % (round(n) if cold else self.mm), '°' if cold else 'mm'); p.text(12, 318, 'to %d°' % nt if cold else 'of %d mm' % self.total, 2, LINE); p.bar(16, 358, 240, n / max(1, nt) if cold else f)
         p.text(12, 380, 'Nozzle %d°' % round(n), 2)
         if self.on: p.acts([('s', 'Stop', self.stop)])
-        else: p.text(12, 404, 'Done' if f >= 1 else 'Stopped', 2, YELLOW); p.acts([('d', 'Done', self.stop)] + ([('m', 'Push more', lambda: (self.stop(), self.a.go(Push(self.a))))] if self.way == 'load' else []))
+        else: p.text(12, 404, 'Done' if f >= 1 else 'Stopped', 2, YELLOW); p.acts([('d', 'Done', self.stop)] + ([('m', 'Push more', lambda: (self.a.back(), self.a.go(Push(self.a))))] if self.way == 'load' else []))
     async def work(self):
         import asyncio
         a = self.a
-        while self.on and self.P.nozzle[0] < self.P.nozzle[1] - 3 or self.P.nozzle[1] < 150:
+        def mine():
+            """Only while this page is open and the printer still does what it did when it was opened."""
+            self.on = self.on and self in a.stack and self.P.link == 'ready' and self.P.job == self.job; return self.on
+        while self.P.nozzle[0] < self.P.nozzle[1] - 3 or self.P.nozzle[1] < 150:
             await asyncio.sleep(.3)
-            if not self.on: return
+            if not mine(): return a.touch()
         steps = [(20, 1500)] * ((self.total - 60) // 20) + [(10, 300)] * 6 if self.way == 'load' else [(8, 180), (-50, 2400)] + [(-20, 1500)] * ((self.total - 50) // 20)
         try:
             for mm, f in steps:
-                if not self.on: return
+                if not mine(): return a.touch()
                 await a.gcode('SAVE_GCODE_STATE NAME=bp_feed\nM83\nG1 E%d F%d\nM400\nRESTORE_GCODE_STATE NAME=bp_feed' % (mm, f)); self.mm = min(self.total, self.mm + (abs(mm) if mm != 8 else 0)); a.touch()
             self.mm = self.total; a.beep(120)
         except Exception as e: a.fail(e)
         self.on = False; a.touch()
     def stop(self):
         self.on = False
-        if not self.P.active: self.a.cool()
-        self.a.back()
+        self.a.cool(self.was); self.a.back()
     back = stop
+    def leave(self): self.on = False
 
 
 class Push(Screen):
@@ -359,7 +365,8 @@ class Push(Screen):
         S = type(self); V = lambda k, v: a.value if self.editing and p.sel == k else v
         p.rows([('p', 'Push', 'Into nozzle', lambda: self.feed(1)), ('u', 'Pull', 'Out', lambda: self.feed(-1)), ('l', 'Length', '%d mm' % V('l', self.mm), Edit(lambda: self.mm, lambda v: setattr(S, 'mm', int(v)), 5, 5, self.P.longest_push)), ('s', 'Speed', '%d mm/s' % V('s', self.speed), Edit(lambda: self.speed, lambda v: setattr(S, 'speed', int(v)), 1, 1, 25)), ('t', 'Nozzle', '%d°, %s' % (round(n), 'ready' if ok else 'heating' if nt else 'cold'), lambda: a.go(SetTemp(a, 'extruder')))], 246, 38); p.acts([('b', 'Back', self.back)])
     def feed(self, s):
-        if self.P.nozzle[0] < self.P.low_melt: self.a.go(Confirm(self.a, 'Too cold', 'Plastic moves only when the nozzle is hot. Heat it to %d°?' % self.a.conf['load_temp'], 'Heat', lambda: self.a.warm(self.a.conf['load_temp']), safe=False)); return
+        if self.P.job == 'printing': return self.a.notice('Print is running', 'Pause it first. Pushing filament now would ruin the part.')
+        if self.P.nozzle[0] < self.P.low_melt: self.a.go(Confirm(self.a, 'Too cold', 'Plastic moves only when the nozzle is hot. Heat it to %d°?' % self.a.conf['load_temp'], 'Heat', lambda: self.a.warm(self.a.conf['load_temp']))); return
         self.a.run('SAVE_GCODE_STATE NAME=bp_push\nM83\nG1 E%d F%d\nRESTORE_GCODE_STATE NAME=bp_push' % (s * min(self.mm, self.P.longest_push), self.speed * 60))
 
 
@@ -389,6 +396,9 @@ class Preheat(Screen):
         p.rows(r + [('n', 'Nozzle', '%d°' % nt if nt else 'off', lambda: a.go(SetTemp(a, 'extruder')))] + ([('b', 'Bed', '%d°' % bt if bt else 'off', lambda: a.go(SetTemp(a, 'heater_bed')))] if 'heater_bed' in P.cfg else []) + [('o', 'Cool down', 'Off', lambda: self.set(0, 0))], 246, 32 if len(r) > 2 else 38); p.acts([('k', 'Back', self.back)])
     def set(self, n, b):
         if self.P.active and not n: return self.a.notice('Print is running', 'Cooling down now would ruin it. Pause or cancel first.')
+        if self.P.drying():
+            if n: return self.a.notice('Drying is on', 'Stop drying first, then heat for printing.')
+            return self.a.run('STOP_DRYING\nSET_HEATER_TEMPERATURE HEATER=extruder TARGET=0\nSET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=0')
         self.a.run('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=%d' % min(n, self.P.top_temp('extruder')) + ('\nSET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=%d' % min(b, self.P.top_temp('heater_bed')) if 'heater_bed' in self.P.cfg else ''))
 
 
@@ -408,11 +418,11 @@ class SetTemp(Screen):
 class Move(Screen):
     step = 10
     def draw(self, p):
-        a, P = self.a, self.P; h = P.g('toolhead', 'homed_axes', ''); pos = P.g('gcode_move', 'gcode_position', [0, 0, 0, 0]); cur = p.sel if p.sel in ('X', 'Y', 'Z') else None
+        a, P = self.a, self.P; h = P.g('toolhead', 'homed_axes', ''); pos = [a.where(i) for i in range(3)]; cur = p.sel if p.sel in ('X', 'Y', 'Z') else None
         p.shape([(136, 132), (236, 182), (136, 232), (36, 182)], BLUE, WHITE); art.hot(p, 136, 146, WHITE, 1.1)
         for ax, pts, tip, tx in (('X', [(158, 122), (244, 78)], [(233, 77), (244, 78), (238, 88)], (246, 48)), ('Y', [(114, 122), (28, 78)], [(39, 77), (28, 78), (34, 88)], (14, 48)), ('Z', [(136, 90), (136, 24)], [(130, 34), (136, 24), (142, 34)], (150, 14))):
             c = YELLOW if ax == cur else WHITE; w = 3 if ax == cur else 1; p.line(pts, c, w); p.line(tip, c, w); p.text(tx[0], tx[1], ax, 3, c)
-        E = lambda i, ax: Edit(lambda: pos[i], lambda v: None, self.step, 0, 0, live=True) if ax.lower() in h else (lambda: a.need_home())
+        E = lambda i, ax: Edit(lambda: a.where(i), lambda v: None, self.step, 0, 0, live=True) if ax.lower() in h else (lambda: a.need_home())
         val = lambda i, ax: ('%.1f mm' % (a.value if self.editing and p.sel == ax else pos[i])) if ax.lower() in h else 'not homed'
         p.rows([(ax, ax, val(i, ax), E(i, ax)) for i, ax in enumerate('XYZ')] + [('s', 'Step', '%g mm' % self.step, self.cyc), ('h', 'Home all', '', a.home_all), ('m', 'Motors off', '', lambda: a.run('M84'))], 244, 32, vfont=2 if not self.editing else 1); p.acts([('b', 'Back', self.back)])
     def cyc(self): Move.step = {10: 1, 1: .1, .1: 50, 50: 10}[self.step]
@@ -429,7 +439,9 @@ def corner(P):
     for i in range(1, 9):
         v = c.get('screw%d' % i)
         if v is None: break
-        x, y = (float(q) for q in v.split(',')) if isinstance(v, str) else v; out.append({'n': i, 'key': 'screw%d' % i, 'name': (c.get('screw%d_name' % i) or 'Screw %d' % i).replace(' screw', '').capitalize(), 'x': x, 'y': y})
+        try: x, y = (float(q) for q in v.split(',')) if isinstance(v, str) else v
+        except (ValueError, TypeError): break
+        out.append({'n': i, 'key': 'screw%d' % i, 'name': (c.get('screw%d_name' % i) or 'Screw %d' % i).replace(' screw', '').capitalize(), 'x': x, 'y': y})
     return out
 
 
@@ -461,7 +473,12 @@ class LevelMenu(Screen):
 
 def screw_check(a):
     g = 'SCREW_TILT' if a.P.has_macro('SCREW_TILT') else 'G28\nSCREWS_TILT_CALCULATE'
-    a.ready_bed('Screw check', 'Homes, then taps next to each screw. Takes about 5 minutes.', lambda: (a.go(Probing(a)), a.run(g, then=lambda: a.swap(Level(a)))))
+    a.ready_bed('Screw check', 'Homes, then taps next to each screw. Takes about 5 minutes.', lambda: show(a, Probing(a), g, lambda pg: a.swap(Level(a), pg)))
+
+
+def show(a, pg, g, then):
+    """Open a page that follows this work, and close it when the work ends or fails."""
+    a.go(pg); a.run(g, then=lambda: then(pg), page=pg)
 
 
 class Probing(Screen):
@@ -490,7 +507,7 @@ class Level(Screen):
             rows, cols = len(m), len(m[0]); cw, ch = 190 // cols, 190 // rows; top = max(.05, max(abs(v) for r in m for v in r)); f = 1; fw, fh = d.FONTS[f]
             for j, r in enumerate(reversed(m)):
                 for i, v in enumerate(r):
-                    c, k = heat(v, top); x, y = 41 + i * cw, 93 + j * ch; p.fill(x, y, cw, ch, c); n = round(v * 100); s = '%+d' % n if n else '0'
+                    c, k = heat(v, top); x, y = 41 + i * cw, 93 + j * ch; p.fill(x, y, cw, ch, c); n = round(v * 100); s = '%+d' % n if n else '0'; s = s if len(s) * fw <= cw else str(abs(n))   # the colour tells up from down
                     if len(s) * fw <= cw and fh <= ch: p.text(x + (cw - len(s) * fw) // 2, y + (ch - fh) // 2, s, f, NAVY if k > .55 else WHITE)
         worst = max((s for s in sc if s['key'] in res), key=lambda s: verdict(res[s['key']])[0], default=None); fix = worst and verdict(res[worst['key']])[0] >= a.conf['screw_ok']; mx = [s['x'] for s in sc] or [0]; my = [s['y'] for s in sc] or [0]
         def spot(s):
@@ -519,13 +536,13 @@ class Screw(Screen):
         p.para(12, 356, 'Like minutes on a clock: 60 is a full turn. This one is %.2f mm off.' % abs(r['z'] - next((q['z'] for q in self.P.g('screws_tilt_adjust', 'results').values() if q.get('is_base')), r['z'])), 1); p.acts([('c', 'Check again', lambda: screw_check(self.a)), ('b', 'Back', self.back)])
 
 
-def new_map(a): a.ready_bed('New height map', 'Warms the bed, homes and taps every point. Takes a few minutes.', lambda: (a.go(Mapping(a)), a.run(('M190 S%d\n' % min(a.conf['level_bed'], a.P.top_temp('heater_bed')) if 'heater_bed' in a.P.cfg else '') + 'G28\nBED_MESH_CALIBRATE', then=lambda: (a.swap(Map(a)), a.ask_save('The new height map is kept after a restart. Klipper restarts now, which takes about 10 s.')))))
+def new_map(a): a.ready_bed('New height map', 'Warms the bed, homes and taps every point. Takes a few minutes.', lambda: show(a, Mapping(a), ('M190 S%d\n' % min(a.conf['level_bed'], a.P.top_temp('heater_bed')) if 'heater_bed' in a.P.cfg else '') + 'G28\nBED_MESH_CALIBRATE', lambda pg: a.swap(Map(a), pg) and a.ask_save('The new height map is kept after a restart. Klipper restarts now, which takes about 10 s.')))
 
 
 class Map(Screen):
     def draw(self, p):
         a, P = self.a, self.P; m, q, live = P.mesh(); p.head('Height map', '' if not m else 'In use now' if live else 'Saved, loads with each print')
-        if not m or not m[0]: p.para(12, 180, 'No height map yet. Make one, so the first layer follows the bed.'); p.acts([('n', 'New map', lambda: new_map(a)), ('b', 'Back', self.back)]); return
+        if not m or len(m) < 2 or len(m[0]) < 2: p.para(12, 180, 'No height map yet. Make one, so the first layer follows the bed.'); p.acts([('n', 'New map', lambda: new_map(a)), ('b', 'Back', self.back)]); return
         st = max(1, (len(m) - 1) // 10 or 1); J = list(range(0, len(m), st)); I = list(range(0, len(m[0]), st)); J = J if J[-1] == len(m) - 1 else J + [len(m) - 1]; I = I if I[-1] == len(m[0]) - 1 else I + [len(m[0]) - 1]; v = [x for r in m for x in r]; span = max(.05, max(v) - min(v)); K = 90 / span; mid = (max(v) + min(v)) / 2; ni, nj = len(I) - 1, len(J) - 1
         at = lambda i, j, z: (136 + (i / ni - .5) * 138 + (j / nj - .5) * 84, 178 + (i / ni - .5) * 48 - (j / nj - .5) * 78 - (z - mid) * K); top = max(abs(x) for x in v)
         f = [at(0, 0, mid - span * .62), at(ni, 0, mid - span * .62), at(ni, nj, mid - span * .62), at(0, nj, mid - span * .62)]
@@ -578,12 +595,14 @@ class ZOffset(Screen):
         p.para(12, 246, 'Slide paper under the nozzle. Stop when it just grips.', 2, WHITE); s = self.st; p.rows([('l', 'Lower', '-%.3g' % s, lambda: self.go(-s)), ('r', 'Raise', '+%.3g' % s, lambda: self.go(s)), ('s', 'Step', '%.3g mm' % s, self.cyc)], 316, 40); p.acts([('y', 'Save', self.save), ('c', 'Cancel', self.back)])
     def go(self, v): self.a.run('TESTZ Z=%.3f' % v)
     def cyc(self): ZOffset.st = {.05: .025, .025: .01, .01: .005, .005: .5, .5: .1, .1: .05}[self.st]
-    def save(self): self.a.run('ACCEPT', then=lambda: self.a.ask_save('The new nozzle height is kept after a restart. Klipper restarts now, which takes about 10 s.'))
+    def save(self):
+        if self.old.get('sent'): return   # a second press would come after the test has ended
+        self.old['sent'] = 1; self.a.run('ACCEPT', then=lambda: self.a.ask_save('The new nozzle height is kept after a restart. Klipper restarts now, which takes about 10 s.'))
     def back(self): self.a.run('ABORT')
 
 
 class Probe(Screen):
-    def __init__(self, a): super().__init__(a); self.z = []; self.done = None; a.lines_to = self.line; a.run('G28\nG90\nG1 Z10 F600\nG1 X%.1f Y%.1f F3000\nPROBE_ACCURACY SAMPLES=10' % a.P.middle)
+    def __init__(self, a): super().__init__(a); self.z = []; self.done = None; a.lines_to = self.line; a.run('G28\nG90\nG1 Z10 F600\nG1 X%.1f Y%.1f F3000\nPROBE_ACCURACY SAMPLES=10' % a.P.middle, page=self)
     def line(self, s):
         import re
         m = re.search(r'z[=:] ?(-?\d+\.\d+)', s)
@@ -601,7 +620,8 @@ class Probe(Screen):
         else: p.text(12, 250, '%d of 10' % len(z) if z else 'Homing first', 3); p.bar(16, 300, 240, len(z) / 10)
         p.acts([('a', 'Again', self.again), ('b', 'Back', self.back)] if f else self.a.ways_out())
     def again(self): self.a.swap(Probe(self.a))
-    def leave(self): self.a.lines_to = None
+    def leave(self):
+        if self.a.lines_to == self.line: self.a.lines_to = None   # 'Again' has its own page listening already
     def back(self): self.a.back() if self.done else self.a.cancel()
 
 
@@ -663,13 +683,13 @@ class Macros(Screen):
     def draw(self, p):
         ms = self.P.macros(); p.head('Macros', 'New ones appear by themselves')
         if not ms: p.para(12, 120, 'No macros found.')
-        if ms: p.start = ms[0]; p.sel = p.sel or p.start; p.top_back(self.back)
-        self.listing(p, [(m, m.replace('_', ' ').capitalize()[:22], '', lambda m=m: self.pick(m)) for m in ms], 64, 41, 9); p.acts([('b', 'Back', self.back)])
+        if ms: p.start = 'm ' + ms[0]; p.sel = p.sel or p.start; p.top_back(self.back)
+        self.listing(p, [('m ' + m, m.replace('_', ' ').capitalize()[:22], '', lambda m=m: self.pick(m)) for m in ms], 64, 41, 9); p.acts([('b', 'Back', self.back)])
     def pick(self, m):
         a = self.a; go = {'SCREW_TILT': (lambda: screw_check(a)) if corner(self.P) else None, 'DRY_FILAMENT': (lambda: a.go(Dry(a))) if self.P.can_dry else None, 'PURGE_LINE': (lambda: Filament(a).purge()) if self.P.has_macro('PURGE_LINE', 'TEMP') else None}.get(m.upper())
         if go: return go()
         if self.P.job == 'printing': return a.notice('Print is running', 'Macros wait until the print has ended.')
-        d_ = self.P.setting('gcode_macro ' + m, 'description', '') or ''; d_ = '' if d_ == 'G-Code macro' else d_.split('.')[0] + '. '; a.go(Confirm(a, 'Run it?', m.upper() + '. ' + d_[:90] + 'It may heat or move the printer.', 'Run', lambda: a.run(m, 'Running', m)))
+        d_ = self.P.setting('gcode_macro ' + m, 'description', '') or ''; d_ = '' if d_ == 'G-Code macro' else d_.split('.')[0] + '. '; a.go(Confirm(a, 'Run it?', m.upper() + '. ' + d_[:90].strip() + ' It may heat or move the printer.', 'Run', lambda: a.run(m, 'Running', m)))
 
 
 class ScreenSet(Screen):
@@ -706,7 +726,7 @@ class SleepSet(Screen):
 class Restart(Screen):
     def draw(self, p):
         a = self.a; busy = self.P.active; p.disc(136, 118, 62, BLUE, WHITE); p.arc(136, 126, 32, 38, 322, YELLOW, 5); p.line([(136, 80), (136, 120)], YELLOW, 5); p.text(12, 206, 'Locked while printing' if busy else 'What should restart?', 2, LINE)
-        q = lambda t, b, f, i='warn': (lambda: a.notice('Print is running', 'Restarting now would end it.') if busy else a.go(Confirm(a, t, b, 'Yes', f)))
+        q = lambda t, b, f, i='warn': (lambda: a.notice('Print is running', 'Restarting now would end it.') if busy else a.go(Confirm(a, t, b + (' Drying stops.' if self.P.drying() else ''), 'Yes', f)))
         p.rows([('k', 'Restart Klipper', 'Settings', q('Restart Klipper?', 'Reads the settings again. Takes about 10 s.', lambda: a.restart('RESTART'))), ('b', 'Restart board', 'After error', q('Restart board?', 'Restarts Klipper and the printer board.', lambda: a.restart('FIRMWARE_RESTART'))), ('p', 'Restart computer', '2 min', q('Restart it?', 'The screen comes back after about 2 minutes.', lambda: a.machine('reboot'))), ('o', 'Turn off', 'To unplug', q('Turn it off?', 'Wait 20 seconds before you cut the power.', lambda: a.machine('shutdown')))], 246, 47); p.acts([('q', 'Back', self.back)])
 
 

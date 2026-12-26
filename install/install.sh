@@ -28,7 +28,7 @@ if ! $py -c 'import PIL' 2>/dev/null; then
 fi
 echo "2/6 Drawing engine"; "$py" -c "import sys; sys.path.insert(0,'$dir'); from blueprint.part import _load; _load()"
 echo "3/6 Klipper add-on"; ln -sfn "$dir/klippy/blueprint_lcd.py" "$k/klippy/extras/blueprint_lcd.py"
-grep -qx 'klippy/extras/blueprint_lcd.py' "$k/.git/info/exclude" 2>/dev/null || echo 'klippy/extras/blueprint_lcd.py' >> "$k/.git/info/exclude"
+[ ! -d "$k/.git/info" ] || grep -qx 'klippy/extras/blueprint_lcd.py' "$k/.git/info/exclude" 2>/dev/null || echo 'klippy/extras/blueprint_lcd.py' >> "$k/.git/info/exclude"
 if [ ! -f "$conf/blueprint.conf" ]; then
     cp "$dir/install/blueprint.conf" "$conf/blueprint.conf"
     [ "$data" = "$HOME/printer_data" ] || printf 'klipper: %s\n' "$data/comms/klippy.sock" >> "$conf/blueprint.conf"
@@ -36,16 +36,21 @@ if [ ! -f "$conf/blueprint.conf" ]; then
 fi
 if ! grep -q '^\[blueprint_lcd\]' "$conf/printer.cfg"; then
     cp "$conf/printer.cfg" "$conf/printer-before-blueprint.cfg"
-    { printf '# Screen relay, added by Blueprint\n[blueprint_lcd]\n\n'; cat "$conf/printer-before-blueprint.cfg"; } > "$conf/printer.cfg.new"
-    mv "$conf/printer.cfg.new" "$conf/printer.cfg"; echo "     Backup: printer-before-blueprint.cfg"
+    t=$(readlink -f "$conf/printer.cfg")   # it may be a link
+    { printf '# Screen relay, added by Blueprint\n[blueprint_lcd]\n'; cat "$conf/printer-before-blueprint.cfg"; } > "$t.new"
+    chmod --reference="$t" "$t.new"; mv "$t.new" "$t"; echo "     Backup: printer-before-blueprint.cfg"
 fi
-echo "4/6 Service"; sed "s|@USER@|$USER|; s|@DIR@|$dir|; s|@PY@|$py|; s|@CONF@|$conf/blueprint.conf|" "$dir/install/blueprint.service" | sudo tee /etc/systemd/system/blueprint.service >/dev/null
-a=$data/moonraker.asvc; [ ! -f "$a" ] || grep -qx blueprint "$a" || printf '\nblueprint\n' >> "$a"
+e() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
+echo "4/6 Service"; sed "s|@USER@|$USER|; s|@DIR@|$(e "$dir")|; s|@PY@|$(e "$py")|; s|@CONF@|$(e "$conf/blueprint.conf")|" "$dir/install/blueprint.service" | sudo tee /etc/systemd/system/blueprint.service >/dev/null
+a=$data/moonraker.asvc; [ ! -f "$a" ] || grep -qx blueprint "$a" || { [ -z "$(tail -c1 "$a")" ] || echo >> "$a"; echo blueprint >> "$a"; }
 sudo systemctl daemon-reload; sudo systemctl enable -q blueprint
 echo "5/6 Updates"; m=$conf/moonraker.conf; url=
 # Only this folder's own repository, and never the original project: its version is for DWIN screens
 [ ! -e "$dir/.git" ] || url=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
-case "$url" in *[iI][qQ]860/klipper-blueprint*) url=;; esac
+case "${url,,}" in *iq860/klipper-blueprint*) url=;; esac
+if [ -f "$m" ] && grep -A8 '^\[update_manager blueprint\]' "$m" | grep -qi '^origin.*iq860/klipper-blueprint'; then
+    echo "     Note: moonraker.conf still updates the original Blueprint for DWIN screens. Remove its [update_manager blueprint] section."
+fi
 if [ -n "$url" ] && [ -f "$m" ] && ! grep -q '^\[update_manager blueprint\]' "$m"; then
     cp "$m" "$conf/moonraker-before-blueprint.conf"
     printf '\n# Updates for the screen, added by Blueprint\n[update_manager blueprint]\ntype: git_repo\npath: %s\norigin: %s\nprimary_branch: main\nmanaged_services: blueprint klipper\n' "$dir" "$url" >> "$m"; echo "     Backup: moonraker-before-blueprint.conf"

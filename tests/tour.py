@@ -2,7 +2,7 @@
 import asyncio, os, sys, time, logging
 R = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); sys.path[:0] = [R, os.path.join(R, 'tests')]
 from fake import *; from PIL import Image, ImageChops
-from blueprint.app import App, settings; from blueprint.panel import Panel; from blueprint.page import Painter; from blueprint import dwin as d, screens as S
+from blueprint.app import App, settings; import blueprint.app; blueprint.app.CALM = 0; from blueprint.panel import Panel; from blueprint.page import Painter; from blueprint import dwin as d, screens as S
 SHOT = '/tmp/shots'; os.makedirs(SHOT, exist_ok=True); [os.remove(os.path.join(SHOT, f)) for f in os.listdir(SHOT)]
 logging.basicConfig(level=logging.WARNING); names = []; sizes = []; bad = []
 
@@ -70,8 +70,8 @@ async def main():
     # finished with a nudge to keep
     f.begin('Phone_stand_frame.gcode', 46000, 1); f.put(print_stats={'state': 'complete'}, extruder={'temperature': 96, 'target': 0}, heater_bed={'temperature': 41, 'target': 0}); await t.settle(1.5); t.at(S.Finished); await t.shot('KeepNudge'); await t.pick('n'); await t.shot('Finished'); await t.pick('d'); t.at(S.Menu)
     for g, fr, n in (('Phone_stand_cap_no_brim.gcode', .3, 'Wide'), ('Sensor_snug_rings.gcode', .6, 'Rings')):
-        f.begin(g, 3000, fr); await t.wait(lambda: a.part.name == g and a.part.pic is not None and a.part.state == 'ready', 20); await asyncio.sleep(2.2); await t.shot(n); f.put(print_stats={'state': 'cancelled'}); await t.settle(); t.at(S.Menu)
-    import blueprint.part as BP; old = BP.Part.shape; BP.Part.shape = property(lambda s: 'flat'); f.begin('Sensor_fit_test_flat.gcode', 160, .055); await t.wait(lambda: a.part.name.startswith('Sensor_fit') and a.part.pic is not None, 20); await t.shot('Flat'); BP.Part.shape = old; f.put(print_stats={'state': 'cancelled'}, extruder={'temperature': 24, 'target': 0}, heater_bed={'temperature': 23, 'target': 0}, toolhead={'homed_axes': ''}); await t.settle()
+        f.begin(g, 3000, fr); await t.wait(lambda: a.part.name[0] == g and a.part.pic is not None and a.part.state == 'ready', 20); await asyncio.sleep(2.2); await t.shot(n); f.put(print_stats={'state': 'cancelled'}); await t.settle(); t.at(S.Menu)
+    import blueprint.part as BP; old = BP.Part.shape; BP.Part.shape = property(lambda s: 'flat'); f.begin('Sensor_fit_test_flat.gcode', 160, .055); await t.wait(lambda: a.part.name[0].startswith('Sensor_fit') and a.part.pic is not None, 20); await t.shot('Flat'); BP.Part.shape = old; f.put(print_stats={'state': 'cancelled'}, extruder={'temperature': 24, 'target': 0}, heater_bed={'temperature': 23, 'target': 0}, toolhead={'homed_axes': ''}); await t.settle()
     a.P.pi['throttled_state'] = {'flags': ['Under-Voltage Detected']}; await t.pick('Print'); await t.settle(.3); await t.press(); await t.pick('p'); await t.shot('LowPower'); assert a.top.sel == 'n'; await t.hold(); await t.hold(); await t.hold(); a.P.pi['throttled_state'] = {'flags': ['Previously Under-Volted']}
     # filament
     await t.pick('Filament'); await t.pick('l'); f.put(extruder={'temperature': 164}); await t.shot('Insert'); f.put(extruder={'temperature': 200, 'can_extrude': True}); 
@@ -85,7 +85,7 @@ async def main():
     await t.pick('Move'); await t.shot('Move_unhomed'); await t.press(); await t.shot('Notice')
     ev = asyncio.Event()
     async def wait(_): await ev.wait()
-    f.hold['G28'] = wait; await t.press(); await t.settle(.2); await t.shot('Working'); await t.pick('s'); await t.shot('StopNow'); await t.hold(); t.at(S.Working); await t.turn(-1); await t.press(); await t.shot('Cancelling'); t.at(S.Working); await t.settle(1.4); t.at(S.Move); assert 'blueprint_lcd/cancel' in L and 'emergency_stop' not in L; f.hold = {}; await t.press(); await t.press(); await t.settle(.4); t.at(S.Move); await t.press(); await t.turn(3); await t.settle(.3); await t.shot('Move'); assert f.st['gcode_move']['gcode_position'][0] == 147.5, f.st['gcode_move']; await t.press(); await t.hold()
+    f.hold['G28'] = wait; assert a.top.sel == 'n'; await t.pick('y'); await t.settle(.2); await t.shot('Working'); await t.pick('s'); await t.shot('StopNow'); await t.hold(); t.at(S.Working); await t.turn(-1); await t.press(); await t.shot('Cancelling'); t.at(S.Working); await t.settle(1.4); t.at(S.Move); assert 'blueprint_lcd/cancel' in L and 'emergency_stop' not in L; f.hold = {}; await t.press(); await t.pick('y'); await t.settle(.4); t.at(S.Move); await t.press(); await t.turn(3); await t.settle(.3); await t.shot('Move'); assert f.st['gcode_move']['gcode_position'][0] == 147.5, f.st['gcode_move']; await t.press(); await t.hold()
     # level
     await t.pick('Level'); await t.shot('LevelMenu'); pos = [(70, 35.5), (236, 35.5), (236, 207.5)]; ev2 = asyncio.Event()
     async def probe(fk):
@@ -112,7 +112,7 @@ async def main():
         fk.out('// probe accuracy results: maximum %.6f, minimum %.6f, range %.6f, average %.6f, median 1.65, standard deviation 0.0012' % (max(v), min(v), max(v) - min(v), sum(v) / 10))
     f.hold['PROBE_ACCURACY'] = acc; await t.pick('p'); await t.pick('y'); await t.settle(1); await t.shot('Probe'); f.hold = {}; await t.hold(); await t.hold()
     # system
-    await t.pick('System'); await t.shot('System'); await t.press(); await t.settle(.2); await t.shot('Health'); await t.hold(); await t.pick('m'); await t.shot('Macros'); await t.pick('test_speed'); await t.shot('RunMacro'); await t.hold(); await t.hold(); await t.pick('s'); await t.press(); await t.turn(-6); await t.shot('Screen'); await t.hold(); assert a.conf['brightness'] == 80; assert t.panel.pictures == 0, 'no JPEG may be sent before the test'; await t.pick('p'); await t.shot('PicTest'); assert t.panel.pictures == 2 and a.top.sel == 'n'; await t.pick('y'); assert d.pictures and a.conf['pictures']; t.at(S.ScreenSet); await t.pick('p'); await t.press(); assert not d.pictures; t.at(S.ScreenSet); await t.pick('s'); await t.shot('SleepSet'); await t.pick('n'); await t.shot('SleepIdle'); await t.turn(1); await t.hold(); await t.hold(); await t.pick('r'); await t.shot('Restart'); await t.hold(); await t.hold(); t.at(S.Menu)
+    await t.pick('System'); await t.shot('System'); await t.press(); await t.settle(.2); await t.shot('Health'); await t.hold(); await t.pick('m'); await t.shot('Macros'); await t.pick('m test_speed'); await t.shot('RunMacro'); await t.hold(); await t.hold(); await t.pick('s'); await t.press(); await t.turn(-6); await t.shot('Screen'); await t.hold(); assert a.conf['brightness'] == 80; assert t.panel.pictures == 0, 'no JPEG may be sent before the test'; await t.pick('p'); await t.shot('PicTest'); assert t.panel.pictures == 2 and a.top.sel == 'n'; await t.pick('y'); assert d.pictures and a.conf['pictures']; t.at(S.ScreenSet); await t.pick('p'); await t.press(); assert not d.pictures; t.at(S.ScreenSet); await t.pick('s'); await t.shot('SleepSet'); await t.pick('n'); await t.shot('SleepIdle'); await t.turn(1); await t.hold(); await t.hold(); await t.pick('r'); await t.shot('Restart'); await t.hold(); await t.hold(); t.at(S.Menu)
     # about and updates
     keep = a.P.cfg; a.P.cfg = {k: v for k, v in keep.items() if k not in ('screws_tilt_adjust', 'firmware_retraction')}; await t.pick('System'); await t.pick('c'); await t.settle(.3); await t.shot('Setup'); await t.turn(5); await t.press(); await t.shot('Setup_tell'); await t.hold(); await t.hold(); a.P.cfg = keep; await t.pick('i'); await t.settle(.4); await t.shot('About'); assert a.update_text()[0] == 'Up to date'; f.updates = None; await t.pick('c'); await t.settle(.4); assert a.update_text()[0] == 'Updates are off'
     f.updates = {'version': 'v0.9.0', 'remote_version': 'v1.0.0', 'commits_behind': [1, 2, 3]}; await t.pick('c'); await t.settle(.4); await t.shot('About_update'); await t.pick('u'); await t.pick('y'); await t.wait(lambda: any('update/client?name=blueprint' in x for x in L), 6); t.at(S.Restarting); await t.shot('Updating'); f.state = 'ready'; a.k.close(); await t.wait(lambda: a.P.link == 'offline', 3); await t.wait(lambda: a.P.link == 'ready', 5); await t.settle(.4); t.at(S.Menu)
@@ -131,8 +131,8 @@ async def main():
     # saving restarts Klipper: the message must be on the screen before the link goes, stay there, and leave by itself
     seen = []
     async def saved(fk): seen.append((type(a.top).__name__, a.dirty.is_set() or a.waiting)); t.check(); a.k.close()
-    f.hold['SAVE_CONFIG'] = saved; a.ask_save('The new height map is kept.'); await t.settle(); await t.press(); await t.wait(lambda: seen, 5); await t.shot('Saving'); t.at(S.Restarting); assert seen == [('Restarting', False)], seen; await t.wait(lambda: a.P.link == 'ready', 6); await t.settle(.3); t.at(S.Menu); f.hold = {}
-    f.fail['SAVE_CONFIG'] = 'disk is full'; a.ask_save('x'); await t.settle(); await t.press(); await t.settle(.5); t.at(S.Confirm); f.fail = {}; await t.hold()
+    f.hold['SAVE_CONFIG'] = saved; a.ask_save('The new height map is kept.'); await t.settle(); assert a.top.sel == 'n'; await t.pick('y'); await t.wait(lambda: seen, 5); await t.shot('Saving'); t.at(S.Restarting); assert seen == [('Restarting', False)], seen; await t.wait(lambda: a.P.link == 'ready', 6); await t.settle(.3); t.at(S.Menu); f.hold = {}
+    f.fail['SAVE_CONFIG'] = 'disk is full'; a.ask_save('x'); await t.settle(); await t.pick('y'); await t.settle(.5); t.at(S.Confirm); f.fail = {}; await t.hold()
     f.extra = -1
     f2 = __import__('types').SimpleNamespace(); a.P.files = []; await t.pick('Print'); await t.shot('Empty'); await t.hold()
     a.k.close(); await t.settle(.3); t.at(S.Offline); await t.shot('Offline')

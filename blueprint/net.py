@@ -1,4 +1,5 @@
 """Talks to Klipper (API socket, directly or through Moonraker) and to Moonraker."""
+import http.client
 import asyncio, base64, json, os, struct, urllib.parse, urllib.request
 
 
@@ -99,7 +100,7 @@ class Moonraker:
             try: m = json.loads(e.read())['error']['message']
             except Exception: m = str(e)
             raise Refused(m)
-        except (OSError, ValueError) as e: raise Closed(str(e))
+        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e: raise Closed(repr(e))
 
     async def get(self, path, raw=False, dest=None): return await asyncio.get_running_loop().run_in_executor(None, self._do, path, None, raw, dest)
     async def post(self, path, body=None): return await asyncio.get_running_loop().run_in_executor(None, self._do, path, body or {}, False, None)
