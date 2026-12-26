@@ -43,7 +43,7 @@ Until then file previews and the growing part are drawn with small boxes, which 
 ## If something looks wrong
 | You see | Do |
 |---|---|
-| Missing pieces or stray marks | The screen can't keep up. In `printer.cfg`, under `[blueprint_lcd]`, add `rate_idle: 3000` and `rate_printing: 2000`, then restart Klipper |
+| Missing pieces or stray marks | The program waits for the screen's answer after every piece, so this should not happen. If it does: in `printer.cfg`, under `[blueprint_lcd]`, add `rate_idle: 3000` and `rate_printing: 2000`, then restart Klipper |
 | "Waiting for the Pi" | `systemctl status blueprint` |
 | Klipper log: "no screen relay" | Step 3 has not worked yet. Printing works as normal |
 | The knob goes the wrong way | System > Screen > Knob |

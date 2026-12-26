@@ -72,6 +72,7 @@ class Fake:
                 elif m == 'gcode/script': await self.gcode(p['script']); res = {}
                 elif m.startswith('pause_resume/'): self.log.append(m); k = m[13:]; self.put(print_stats={'state': {'pause': 'paused', 'resume': 'printing', 'cancel': 'cancelled'}[k]}); res = {}
                 elif m == 'emergency_stop': self.log.append(m); self.put(webhooks={'state': 'shutdown', 'state_message': 'Shutdown due to webhooks request\nOnce the underlying issue is corrected, use the FIRMWARE_RESTART'}); res = {}
+                elif getattr(self, 'lcd', None) and m in ('blueprint_lcd/subscribe', 'blueprint_lcd/send'): res = self.lcd(m, p, send)
                 elif m == 'blueprint_lcd/cancel':
                     self.log.append(m); await asyncio.sleep(1.2)
                     if self.off: self.off.set()

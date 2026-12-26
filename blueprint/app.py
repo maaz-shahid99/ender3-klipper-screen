@@ -33,6 +33,7 @@ class App:
         self.P = Printer(conf); self.painter = Painter(); self.stack = [S.Loading(self)]; self.k = None; self.web = Moonraker(conf['moonraker']); self.address = ''
         self.dirty = asyncio.Event(); self.soon = asyncio.Event(); self.idle = True; self.relay = panel is not None; self.lines_to = None; self.pending = {}; self.value = 0; self.nudge = 0; self.photos = {}; self.asked = set(); self.hist = {}
         self.part = PartWorker(self.touch_threadsafe); self.busy = 0; self.last_input = time.time(); self.down_at = None; self.held = False; self.was = {}; self.sleeping = False; self.temps = {}; self.last_turn = 0; self.tasks = set(); self.light = None; self.sent = 0; self.jogging = None; self.last_send = 0; self.waiting = False; self.hurt = False; self.cancelling = False; self.before = None; self.auto = False
+        self.line = []; self.piece = 0; self.size = 0; self.heard = b''; self.answers = False; self.silent = 0
         self.busy_since = 0; self.address = ''; self.asked_updates = 0
 
     # ---- small helpers used by the screens ----
@@ -362,10 +363,15 @@ class App:
                 if self.lines_to: self.lines_to(ln)
         elif t == 'lcd':
             if 'knob' in p: k = p['knob']; self.knob(-k['turn'], k['presses'], k['down'])   # clockwise counts down on this board
-            if 'redraw' in p: self.repaint(); self.idle = True
-            if 'idle' in p: self.idle = True; self.touch()
+            if 'redraw' in p: self.repaint(); self.free()
+            if 'reply' in p:
+                self.heard = (self.heard + base64.b64decode(p['reply']))[-24:]
+                if d.ANSWER in self.heard: self.heard = b''; self.answers = True; self.silent = 0; self.next_piece(self.piece)
+            # A screen that never answers gets time to draw instead
+            if 'idle' in p and not self.answers: self.loop.call_later(max(0, self.last_send + self.size / 3000 - time.time()), self.next_piece, self.piece)
 
     def repaint(self): self.painter.reset(); self.light = None; self.touch()
+    def free(self): self.line = []; self.piece += 1; self.idle = True
 
     async def connect(self):
         first = True
@@ -383,11 +389,11 @@ class App:
             except (OSError, Closed, Refused, asyncio.TimeoutError, asyncio.IncompleteReadError) as e: log.info('connection: %s', e)
             except Exception: log.exception('connection')
             if self.k: self.k.close()
-            self.P.link = 'offline'; self.relay = self.panel is not None; self.idle = True; self.was.clear(); self.nudge = 0 if first else self.nudge; self.sync(); self.touch(); await asyncio.sleep(1.5)
+            self.P.link = 'offline'; self.relay = self.panel is not None; self.free(); self.was.clear(); self.nudge = 0 if first else self.nudge; self.sync(); self.touch(); await asyncio.sleep(1.5)
 
     async def relay_on(self):
         if self.panel or self.relay: return
-        try: r = await self.k.call('blueprint_lcd/subscribe', {'response_template': {'m': 'lcd'}}); self.relay = bool(r.get('usable')); self.repaint(); self.idle = True
+        try: r = await self.k.call('blueprint_lcd/subscribe', {'response_template': {'m': 'lcd'}}); self.relay = bool(r.get('usable')); self.repaint(); self.free(); self.answers = False; self.heard = b''
         except Refused as e: log.warning('screen relay: %s', e)
 
     def sync(self):
@@ -510,9 +516,19 @@ class App:
     async def send(self, data):
         self.sent += len(data)
         if self.panel: self.panel.feed(data); return
-        self.idle = False; self.last_send = time.time()
-        try: await self.k.call('blueprint_lcd/send', {'data': base64.b64encode(data).decode()})
-        except (Closed, Refused) as e: log.info('send: %s', e); self.painter.reset(); self.idle = True; await asyncio.sleep(.5)
+        self.idle = False; self.line = d.pieces(data); await self.put()
+
+    async def put(self):
+        """The screen can hold about 4000 bytes that it has not drawn yet, and loses what comes on top of that without a word.
+        So every piece ends with a question, and the next one waits for the answer."""
+        b = self.line.pop(0) + d.HELLO; self.piece += 1; self.size = len(b); self.last_send = time.time()
+        try: await self.k.call('blueprint_lcd/send', {'data': base64.b64encode(b).decode()})
+        except (Closed, Refused) as e: log.info('send: %s', e); self.painter.reset(); self.free(); await asyncio.sleep(.5)
+
+    def next_piece(self, n):
+        if self.idle or n != self.piece: return
+        if self.line: self.spawn(self.put())
+        else: self.idle = True; self.touch()
 
     async def render(self):
         """One small update at a time, so a turn of the knob never waits long."""
@@ -523,8 +539,8 @@ class App:
             self.dirty.clear(); self.maybe_sleep()
             if not self.relay: continue
             if not self.idle:
-                if time.time() - self.last_send < 15: continue
-                self.repaint(); self.idle = True   # an answer went missing
+                if time.time() - self.last_send < (2.5 + self.size / 500 if self.answers else 15): continue
+                self.silent += 1; self.answers = self.answers and self.silent < 3; log.info('the screen did not answer: drawing again'); self.repaint(); self.free()
             try: s, p = self.page()
             except Exception: log.exception('drawing %s', self.top.name()); self.stack = self.stack[:1] if len(self.stack) > 1 else [S.Menu(self)]; await asyncio.sleep(.2); self.touch(); continue
             self.last = (s.name(), p); busy = self.P.job == 'printing'; fresh = time.time() - self.last_input < 1.2
@@ -534,7 +550,7 @@ class App:
             pre = b''
             if self.light != level: pre = (d.upright() if self.light is None else b'') + d.backlight(round(level * 2.55)); self.light = level
             if out or pre: await self.send(pre + out + d.UPDATE)
-            elif time.time() - self.last_send > 3 and not self.panel: await self.send(d.HELLO)   # tells the board we are alive
+            elif time.time() - self.last_send > 3 and not self.panel: await self.send(b'')   # tells the board we are alive
             self.waiting = more
             if more: self.touch()
             if self.panel: await asyncio.sleep(0)

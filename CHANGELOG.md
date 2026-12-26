@@ -1,4 +1,8 @@
 # Changelog
+## TJC 3 (26 December 2026)
+- Fixed: drawings stayed broken when the knob was turned while a page was still being drawn. The screen holds about 4000 bytes that it has not drawn yet and silently loses the rest. Now every piece ends with a question to the screen, and the next piece waits for the answer. No answer: the page is drawn again.
+- tests/weak.py tests this with a pretend screen that has the same limits, tests/shake.py turns the knob at random on every page.
+
 ## TJC 2 (26 December 2026)
 - Faster knob: after a click the screen gets small pieces, so the next click waits for little; the menu drawing follows when the knob rests; previews are wiped in one go.
 - Back on the print page, percentage, time and temperatures appear before the drawing of the part.

@@ -46,6 +46,20 @@ def _y(v): return max(0, min(H - 1, int(round(v))))
 
 HELLO = frame(0x00)
 UPDATE = frame(0x3D)
+ANSWER = b'\xaa\x00OK'   # what the screen says to HELLO, once it has drawn everything before it
+
+
+def pieces(data, size=1500):
+    """Cut between commands, into pieces of about this many bytes."""
+    out, i = [], 0
+    while len(data) - i > size:
+        j = data.rfind(TAIL + b'\xaa', i, i + size)
+        if j < 0: j = data.find(TAIL + b'\xaa', i)
+        if j < 0: break
+        out.append(data[i:j + 4]); i = j + 4
+    return out + [data[i:]]
+
+
 def upright(): return frame(0x34, b'\x5a\xa5\x01')
 def backlight(level):
     """level 0 to 255. A TJC screen takes 6 to 40, and 0 for off."""
