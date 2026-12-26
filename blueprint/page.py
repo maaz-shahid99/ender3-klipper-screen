@@ -282,10 +282,13 @@ class Painter:
         paper = NIGHT if page.night else NAVY; out = b''
         if self.shown is None or kind != self.kind or paper != self.paper:
             self.paper, self.kind, self.shown = paper, kind, {}; out = self._blank()
-        self._match(page.items); old = self.shown; keys = {it.key for it in page.items}; damage = []; new = {}
+        self._match(page.items); old = self.shown; keys = {it.key for it in page.items}; damage = []; gone = []; new = {}
         # glass is what this item last left on the screen: (look, box), or None
         for k, o in old.items():
-            if k not in keys and o.glass: damage.append(o.glass[1])
+            if k not in keys and o.glass: (gone if isinstance(k, str) and k.startswith('pic') else damage).append(o.glass[1])
+        # A picture that went away is wiped in one go, not tile by tile
+        if len(gone) > 3: gone = [(min(b[0] for b in gone), min(b[1] for b in gone), max(b[2] for b in gone), max(b[3] for b in gone))]
+        damage += gone
         for it in page.items:
             o = old.get(it.key); new[it.key] = it
             if o is None: continue
@@ -308,10 +311,12 @@ class Painter:
                 if j not in seen and hits(todo[j].box, it.box): put(j)
             order.append(it)
         waited = {k for k, o in old.items() if o.cmd is None}
-        for want in (2, 1, 0):
+        # Large pictures, and whatever is written across them, come last: numbers must not wait for them
+        pics = [it for it in todo if isinstance(it.key, str) and it.key.startswith('pic')]; late = {id(it) for it in todo if not it.first and any(it is q or hits(it.box, q.box) for q in pics)} if pics else ()
+        for want in (2, 1, 0, -1):
             for turn in (True, False):   # what already waited goes before what just changed again
                 for i, it in enumerate(todo):
-                    if it.first == want and (it.key in waited) == turn: put(i)
+                    if (-1 if id(it) in late else it.first) == want and (it.key in waited) == turn: put(i)
         prev = None
         for i, it in enumerate(order):
             if out and (len(out) >= budget and not (it.grp and it.grp == prev) or i and budget < 10 ** 6 and order[i - 1].first and not it.first):   # show controls at once

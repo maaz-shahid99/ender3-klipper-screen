@@ -44,7 +44,6 @@ Until then file previews and the growing part are drawn with small boxes, which 
 | You see | Do |
 |---|---|
 | Missing pieces or stray marks | The screen can't keep up. In `printer.cfg`, under `[blueprint_lcd]`, add `rate_idle: 3000` and `rate_printing: 2000`, then restart Klipper |
-| It is correct, but slow | Raise them in steps, to at most `rate_idle: 10000` and `rate_printing: 4000` |
 | "Waiting for the Pi" | `systemctl status blueprint` |
 | Klipper log: "no screen relay" | Step 3 has not worked yet. Printing works as normal |
 | The knob goes the wrong way | System > Screen > Knob |
@@ -54,7 +53,7 @@ Until then file previews and the growing part are drawn with small boxes, which 
 - Large digits are drawn with boxes instead of a flashed font
 - Part drawing and previews use boxes, or JPEG after the picture test
 - Writing to the screen's permanent memory (start picture) and the screen files are removed
-- Slower sending, and a lower backlight for the board's own "No connection" page
+- Small pieces while the knob turns, and a lower backlight for the board's own "No connection" page
 - The virtual screen used by the tests refuses everything a TJC can't do
 
 GPLv3, like the original. Letters: IBM Plex Mono (SIL Open Font License).

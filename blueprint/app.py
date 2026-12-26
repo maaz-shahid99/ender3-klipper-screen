@@ -527,7 +527,9 @@ class App:
                 self.repaint(); self.idle = True   # an answer went missing
             try: s, p = self.page()
             except Exception: log.exception('drawing %s', self.top.name()); self.stack = self.stack[:1] if len(self.stack) > 1 else [S.Menu(self)]; await asyncio.sleep(.2); self.touch(); continue
-            self.last = (s.name(), p); busy = self.P.job == 'printing'; out, more = self.painter.update(p, s.name(), 700 if busy else 1500); level = (0 if self.conf['sleep_dark'] or self.lights_out() else self.conf['sleep_brightness']) if self.sleeping else self.conf['brightness']
+            self.last = (s.name(), p); busy = self.P.job == 'printing'; fresh = time.time() - self.last_input < 1.2
+            # Right after the knob moved it may move again: small pieces, so that the next click waits for little
+            out, more = self.painter.update(p, s.name(), (150 if busy else 300) if fresh else 700 if busy else 1500); level = (0 if self.conf['sleep_dark'] or self.lights_out() else self.conf['sleep_brightness']) if self.sleeping else self.conf['brightness']
             if self.top.editing and self.top.sel == 'b' and type(self.top) is S.ScreenSet: level = self.value
             pre = b''
             if self.light != level: pre = (d.upright() if self.light is None else b'') + d.backlight(round(level * 2.55)); self.light = level

@@ -1,4 +1,11 @@
 # Changelog
+## TJC 2 (26 December 2026)
+- Faster knob: after a click the screen gets small pieces, so the next click waits for little; the menu drawing follows when the knob rests; previews are wiped in one go.
+- Back on the print page, percentage, time and temperatures appear before the drawing of the part.
+- Sends up to 10000 bytes a second when idle and 4000 while printing (was 5000 and 3000).
+- Nozzle height steps of 0.005 and 0.025 mm, on Z nudge and in the paper test. Heights show three decimals.
+- tests/spin.py measures how long a click takes to show.
+
 ## TJC 1 (26 December 2026)
 - First version for TJC screens, from 0.9.5. See "What was changed" in README.md.
 - The About page shows who made the TJC version (`author` in blueprint.conf) and credits Blueprint by iQ860.

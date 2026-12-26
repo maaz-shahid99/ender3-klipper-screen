@@ -36,10 +36,11 @@ def temps(p, P, y, label='Bed'): ...
 def job_cells(p, P, pct_color=YELLOW, left=None):
     """The title block under every printing screen."""
     pct = min(99, int(P.progress * 100)) if P.active else 100; L = P.left; n, nt = P.nozzle; b, bt = P.bed
+    p.first = 1   # as important as the buttons: drawn before everything above it
     p.fill(0, 336, 130, 101, NAVY, LINE); p.text(8, 341, 'Printed', 1, LINE, NAVY); p.text(8, 364, '%d%%' % pct, 9, pct_color, NAVY)
     if left: p.cell(129, 336, 143, 51, left[0], left[1], 3)
     else: p.cell(129, 336, 143, 51, 'Left, %s' % clock(time.time() + L) if L is not None else 'Left', hm(L) if L is not None else '--', 3)
-    p.cell(129, 386, 72, 51, 'Nozzle', '%d°' % round(n), 4, YELLOW if nt and abs(n - nt) > 5 else WHITE); p.cell(200, 386, 72, 51, 'Bed', '%d°' % round(b), 4, YELLOW if bt and abs(b - bt) > 4 else WHITE)
+    p.cell(129, 386, 72, 51, 'Nozzle', '%d°' % round(n), 4, YELLOW if nt and abs(n - nt) > 5 else WHITE); p.cell(200, 386, 72, 51, 'Bed', '%d°' % round(b), 4, YELLOW if bt and abs(b - bt) > 4 else WHITE); p.first = 0
 
 
 class Loading(Screen):
@@ -84,7 +85,11 @@ class Text(Screen):
 
 class Menu(Screen):
     def draw(self, p):
-        P, a = self.P, self.a; dry = P.drying(); f = len(P.files or []); art_sel = p.sel or 'Print'
+        P, a = self.P, self.a; dry = P.drying(); f = len(P.files or [])
+        # The drawing follows when the knob rests, so that the menu itself keeps up
+        if time.time() - a.last_turn > .2 or not self.old.get('m'): self.old['m'] = p.sel or 'Print'
+        else: a.loop.call_later(.22, a.touch)
+        art_sel = self.old['m']
         spots = {'Print': (137, 174, 20, 164), 'Filament': (81, 29, 40, 29), 'Preheat': (144, 155, 250, 155), 'Move': (206, 128, 250, 104), 'Level': (94, 198, 20, 204), 'System': (214, 218, 250, 206)}
         art.printer(p, art_sel == 'Filament'); names = list(spots)
         for i, n in enumerate(names): x, y, X, Y = spots[n]; p.line([(x, y), (X, Y)], YELLOW if n == art_sel else LINE); p.balloon(X, Y, i + 1, n == art_sel)
@@ -235,7 +240,7 @@ class Finished(Screen):
             ph = a.photo(f['file'], 200, 200, 36, 44); ph and p.picture(36, 44, ph)
         y = 330 if tall else 262
         if a.nudge and abs(a.nudge) > .001:
-            p.fill(0, 330, 272, 106, NAVY, LINE); p.text(12, 338, 'Keep the new height?', 2); p.para(12, 362, 'You moved the nozzle %.2f mm %s. Saving restarts Klipper.' % (abs(a.nudge), 'closer' if a.nudge < 0 else 'away'), 1); p.acts([('y', 'Save it', a.save_nudge), ('n', 'Forget', self.forget)]); return
+            p.fill(0, 330, 272, 106, NAVY, LINE); p.text(12, 338, 'Keep the new height?', 2); p.para(12, 362, 'You moved the nozzle %.3g mm %s. Saving restarts Klipper.' % (abs(a.nudge), 'closer' if a.nudge < 0 else 'away'), 1); p.acts([('y', 'Save it', a.save_nudge), ('n', 'Forget', self.forget)]); return
         if y == 262: p.text(12, 262, pretty(f['file'])[:25], 2); p.grid2([('Took', hm(f['dur']), 0), ('Filament', '%d g' % round(f['g']) if f['g'] else '%.1f m' % (f['mm'] / 1000), 0), ('Nozzle', '%d°' % round(P.nozzle[0]), 0), ('Bed', '%d°' % round(P.bed[0]), 0)], 288, 58); p.text(12, 408, 'Wait for the bed to cool' if P.bed[0] > 40 else 'Ready to take off', 1, LINE)
         else: p.grid2([('Took', hm(f['dur']), 0), ('Bed', '%d°%s' % (round(P.bed[0]), ', wait' if P.bed[0] > 40 else ''), 0)], 340, 58); p.text(12, 408, pretty(f['file'])[:30], 1, LINE)
         p.acts([('d', 'Done', a.home), ('a', 'Print again', lambda: a.go(File(a, f['file'])))])
@@ -260,7 +265,7 @@ class Tune(Screen):
         p.text(8, 192, lo, 1, LINE); p.text(204, 192, hi, 1, LINE, align='right', w=60)
         if dl: p.text(94, 192, '%+d' % dl, 1, YELLOW, align='center', w=84)
         z = self.P.g('gcode_move', 'homing_origin', [0, 0, 0, 0])[2]
-        p.rows([(q, self.SPEC[q][0], '%d%s' % (round(v[q]), self.SPEC[q][1]), self.edit(q)) for q in self.has()] + [('z', 'Z nudge', '%.2f mm' % z, lambda: self.a.go(Nudge(self.a)))], 218, 36, vfont=2)
+        p.rows([(q, self.SPEC[q][0], '%d%s' % (round(v[q]), self.SPEC[q][1]), self.edit(q)) for q in self.has()] + [('z', 'Z nudge', '%.3f mm' % z, lambda: self.a.go(Nudge(self.a)))], 218, 36, vfont=2)
         if self.editing: p.fill(0, 436, 272, 44, NAVY); p.text(12, 448, 'Turn, then press to keep', 2, LINE)
         else: p.acts([('k', 'Keep', self.back), ('u', 'Undo', self.undo), ('m', 'More', lambda: self.a.go(Advanced(self.a)))])
     def undo(self):
@@ -278,10 +283,10 @@ class Nudge(Screen):
         if abs(self.z() + v) > .5: return self.a.notice('That is far', 'More than 0.5 mm from the saved height. Run the paper test instead.')
         self.a.run('SET_GCODE_OFFSET Z_ADJUST=%.3f MOVE=%d' % (v, 1 if self.P.homed() else 0)); self.a.nudge = round(self.a.nudge + v, 3)
     def draw(self, p):
-        z = self.z(); s = '%.2f' % z if abs(z) > .0005 else '0.00'; p.text(14, 12, 'Nozzle height', 2, LINE); p.num(12, 34, s if s != '-0.00' else '0.00', 'mm'); art.hot(p, 136, 222, WHITE, 2, 2); art.bed(p, 20, 238, 233); p.fill(40, 231, 95, 7, YELLOW); p.line([(150, 222), (226, 222)], LINE); p.line([(150, 238), (226, 238)], LINE); p.line([(214, 202), (214, 221)], YELLOW, 2); p.line([(214, 258), (214, 239)], YELLOW, 2)
+        z = self.z(); s = '%.3f' % z if abs(z) > .0005 else '0.000'; p.text(14, 12, 'Nozzle height', 2, LINE); p.num(12, 34, s, 'mm'); art.hot(p, 136, 222, WHITE, 2, 2); art.bed(p, 20, 238, 233); p.fill(40, 231, 95, 7, YELLOW); p.line([(150, 222), (226, 222)], LINE); p.line([(150, 238), (226, 238)], LINE); p.line([(214, 202), (214, 221)], YELLOW, 2); p.line([(214, 258), (214, 239)], YELLOW, 2)
         o = self.P.probe('z_offset'); p.para(12, 266, ('Closer to the bed than' if z < -.0005 else 'Farther from the bed than' if z > .0005 else 'Same as') + ' your saved %s' % ('%.3f mm' % o if o else 'height'), 2, WHITE)
-        st = self.step; p.rows([('c', 'Closer', '-%.2f' % st, lambda: self.move(-st)), ('f', 'Farther', '+%.2f' % st, lambda: self.move(st)), ('s', 'Step', '%.2f mm' % st, self.cyc)], 322, 38); p.acts([('k', 'Keep', self.back), ('u', 'Undo', lambda: self.move(round(self.z0 - self.z(), 3)))])
-    def cyc(self): Nudge.step = {.01: .02, .02: .05, .05: .01}[self.step]
+        st = self.step; p.rows([('c', 'Closer', '-%.3g' % st, lambda: self.move(-st)), ('f', 'Farther', '+%.3g' % st, lambda: self.move(st)), ('s', 'Step', '%.3g mm' % st, self.cyc)], 322, 38); p.acts([('k', 'Keep', self.back), ('u', 'Undo', lambda: self.move(round(self.z0 - self.z(), 3)))])
+    def cyc(self): Nudge.step = {.01: .025, .025: .05, .05: .005, .005: .01}[self.step]
 
 
 class Advanced(Screen):
@@ -572,7 +577,7 @@ class ZOffset(Screen):
         P = self.P; z = P.g('manual_probe', 'z_position') or 0; p.text(14, 12, 'Nozzle height, paper test', 2, LINE); p.num(12, 34, '%.3f' % z, 'mm'); art.hot(p, 136, 212, WHITE, 2, 2); art.bed(p, 20, 222, 233); p.line([(10, 217), (190, 217)], YELLOW, 3); p.line([(20, 200), (54, 200)], YELLOW, 2); p.line([(28, 194), (20, 200), (28, 206)], YELLOW, 2); p.line([(46, 194), (54, 200), (46, 206)], YELLOW, 2)
         p.para(12, 246, 'Slide paper under the nozzle. Stop when it just grips.', 2, WHITE); s = self.st; p.rows([('l', 'Lower', '-%.3g' % s, lambda: self.go(-s)), ('r', 'Raise', '+%.3g' % s, lambda: self.go(s)), ('s', 'Step', '%.3g mm' % s, self.cyc)], 316, 40); p.acts([('y', 'Save', self.save), ('c', 'Cancel', self.back)])
     def go(self, v): self.a.run('TESTZ Z=%.3f' % v)
-    def cyc(self): ZOffset.st = {.05: .01, .01: .5, .5: .1, .1: .05}[self.st]
+    def cyc(self): ZOffset.st = {.05: .025, .025: .01, .01: .005, .005: .5, .5: .1, .1: .05}[self.st]
     def save(self): self.a.run('ACCEPT', then=lambda: self.a.ask_save('The new nozzle height is kept after a restart. Klipper restarts now, which takes about 10 s.'))
     def back(self): self.a.run('ABORT')
 

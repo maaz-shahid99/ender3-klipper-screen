@@ -63,11 +63,11 @@ class BlueprintLCD:
         self.printer = config.get_printer()
         self.reactor = self.printer.get_reactor()
         self.mcu = self.printer.lookup_object('mcu')
-        # Bytes per second sent to the screen. A TJC screen draws slower than
-        # a DWIN one: too fast and it loses commands
-        self.rate_idle = config.getint('rate_idle', 5000, minval=500,
+        # Bytes per second sent to the screen. If pieces of the picture go
+        # missing, the screen can't keep up: lower these in printer.cfg
+        self.rate_idle = config.getint('rate_idle', 10000, minval=500,
                                        maxval=11000)
-        self.rate_print = config.getint('rate_printing', 3000, minval=500,
+        self.rate_print = config.getint('rate_printing', 4000, minval=500,
                                         maxval=8000)
         self.queue = bytearray()
         self.sent = self.confirmed = self.dropped = self.fallbacks = 0
