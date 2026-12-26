@@ -1,0 +1,16 @@
+[Unit]
+Description=Blueprint screen for Klipper
+After=moonraker.service klipper.service
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=@PY@ -m blueprint -c @CONF@
+Restart=always
+RestartSec=3
+# Printing always comes first
+Nice=10
+CPUWeight=20
+MemoryMax=300M
+[Install]
+WantedBy=multi-user.target
