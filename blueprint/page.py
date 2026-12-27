@@ -4,7 +4,8 @@ from . import dwin as d
 
 NAVY, GRID, LINE, WHITE, YELLOW, BLUE, RED = (d.rgb(h) for h in ('#0B2C63', '#1A427F', '#9CC2F7', '#EAF3FF', '#FFD84D', '#123F86', '#FF7A59'))
 NIGHT, DUSK, DIM = d.rgb('#050F24'), d.rgb('#2B4A80'), d.rgb('#5F86BF')
-GX = list(range(16, 272, 24)); GY = list(range(0, 480, 24))
+def grid_x(): return range(16, d.W, 24)
+def grid_y(): return range(0, d.H, 24)
 
 
 class Item:
@@ -68,12 +69,21 @@ class Page:
         return q
 
     # ---- primitives ----
+    # Pages say where things go on 272 x 480. These turn it into places on the
+    # screen, and everything after that (items, painter) knows only the screen.
     def add(self, box, cmd, solid=False, key=None, color=None, geo=None, pts=None):
         self.n += 1
         x0, y0, x1, y1 = box
-        self.items.append(Item(key or self.n, (max(0, int(x0)), max(0, int(y0)), min(271, math.ceil(x1)), min(479, math.ceil(y1))), cmd, solid, color, geo, pts, self.first, self.grp))
+        self.items.append(Item(key or self.n, (max(0, int(x0)), max(0, int(y0)), min(d.W - 1, math.ceil(x1)), min(d.H - 1, math.ceil(y1))), cmd, solid, color, geo, pts, self.first, self.grp))
+
+    @staticmethod
+    def spot(x, y, w, h):
+        if not d.small: return x, y, w, h
+        X, Y = d.px(x), d.py(y); return X, Y, max(1, d.px(x + w) - X), max(1, d.py(y + h) - Y)
 
     def fill(self, x, y, w, h, c, border=None, bw=1):
+        x, y, w, h = self.spot(x, y, w, h)
+        if d.small: bw = min(bw, 2)
         cmd = d.rect(border if border is not None else c, x, y, x + w - 1, y + h - 1)
         if border is not None: cmd += d.rect(c, x + bw, y + bw, x + w - 1 - bw, y + h - 1 - bw)
         self.add((x, y, x + w - 1, y + h - 1), cmd, True, color=c if border is None or border == c else None)
@@ -81,10 +91,14 @@ class Page:
             self.items[-1].rects = [(border if border is not None else c, x, y, x + w - 1, y + h - 1)] + ([(c, x + bw, y + bw, x + w - 1 - bw, y + h - 1 - bw)] if border is not None else [])
 
     def frame(self, x, y, w, h, c, bw=1):
+        x, y, w, h = self.spot(x, y, w, h)
         self.add((x, y, x + w - 1, y + h - 1), b''.join(d.rect(c, x + i, y + i, x + w - 1 - i, y + h - 1 - i, 0) for i in range(bw)), color=c, geo=('frame', x, y, w, h, bw))
 
     def text(self, x, y, s, font=2, c=WHITE, bg=None, align='left', w=0):
         cw, ch = d.FONTS[font]; s = str(s)
+        if d.small:
+            wide = w or font > 5 and cw * len(s); align = align if w else 'center' if wide else 'left'   # large digits stay in the middle of their old place
+            font = d.SMALLER[font]; mid = d.py(y + ch / 2); cw, ch = d.FONTS[font]; y = max(0, min(d.H - ch, mid - ch // 2)); w = wide and d.px(x + wide) - d.px(x); x = d.px(x)
         if w: s = s[:max(0, int(w // cw))]
         if not s: s = ' '
         tw = len(s) * cw
@@ -94,6 +108,7 @@ class Page:
 
     def para(self, x, y, s, font=2, c=LINE, w=252, gap=0):
         cw, ch = d.FONTS[font]
+        if d.small: cw, q = d.FONTS[d.SMALLER[font]]; cw, ch = d.lx(cw), max(ch, d.ly(q))
         for ln in wrap(s, int(w // cw)):
             self.text(x, y, ln, font, c); y += ch + gap
         return y
@@ -109,6 +124,7 @@ class Page:
     def line(self, pts, c=WHITE, w=1, close=False):
         pts = list(pts)
         if close: pts.append(pts[0])
+        if d.small: pts = [(x * d.KX, y * d.KY) for x, y in pts]; w = max(1, round(w * .75))
         lo, hi = -((w - 1) // 2), w // 2; cmd = b''; q = [(round(x), round(y)) for x, y in pts]
         for (ax, ay), (bx, by) in zip(q, q[1:]):
             if ax == bx or ay == by: cmd += d.rect(c, min(ax, bx) + lo, min(ay, by) + lo, max(ax, bx) + hi, max(ay, by) + hi)
@@ -118,6 +134,7 @@ class Page:
         self.add((min(xs) - m, min(ys) - m, max(xs) + m, max(ys) + m), cmd, color=c, geo=('line', tuple((round(x), round(y)) for x, y in pts), w), pts=(pts, m))
 
     def dash(self, a, b, c=LINE, on=6, off=6):
+        a, b = [(x * d.KX, y * d.KY) for x, y in (a, b)]
         L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1; u = ((b[0] - a[0]) / L, (b[1] - a[1]) / L); k = 0; cmd = b''
         while k < L:
             e = min(L, k + on); cmd += d.poly(c, [(a[0] + u[0] * k, a[1] + u[1] * k), (a[0] + u[0] * e, a[1] + u[1] * e)]); k += on + off
@@ -125,13 +142,13 @@ class Page:
 
     def arc(self, cx, cy, r, a0=0, a1=360, c=WHITE, w=1):
         """Degrees clockwise from the top."""
-        n = max(3, int(abs(a1 - a0) / 360 * max(14, min(60, r * .9))))
-        self.line([(cx + r * math.sin(math.radians(a0 + (a1 - a0) * i / n)), cy - r * math.cos(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)], c, w)
+        n = max(3, int(abs(a1 - a0) / 360 * max(14, min(60, r * .9)))); k = d.KY / d.KX   # round also when the page is squeezed
+        self.line([(cx + k * r * math.sin(math.radians(a0 + (a1 - a0) * i / n)), cy - r * math.cos(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)], c, w)
 
     def ring(self, cx, cy, r, f, c, w, base, bw):
         """A ring that is full for f of the way round, in 20 pieces, so only the piece where it ends is redrawn."""
         def piece(a0, a1, c, w):
-            n = max(1, round((a1 - a0) / 6)); a0 -= 1.2 * (w > 3); at = lambda k, q: (cx + q * math.sin(math.radians(a0 + (a1 - a0) * k / n)), cy - q * math.cos(math.radians(a0 + (a1 - a0) * k / n))); pts = [at(k, r) for k in range(n + 1)]
+            n = max(1, round((a1 - a0) / 6)); a0 -= 1.2 * (w > 3); at = lambda k, q: (cx + d.KY / d.KX * q * math.sin(math.radians(a0 + (a1 - a0) * k / n)), cy - q * math.cos(math.radians(a0 + (a1 - a0) * k / n))); pts = [at(k, r) for k in range(n + 1)]
             if w <= 3: self.line(pts, c, w); return
             o, q = r + w / 2, r - w / 2   # a slight overlap closes the joints
             self.shape([at(k, o) for k in range(n + 1)] + [at(k, q) for k in range(n, -1, -1)], c)
@@ -143,6 +160,8 @@ class Page:
 
     def shape(self, pts, c, border=None, w=1):
         """Filled outline, painted as boxes of equal width."""
+        page = pts
+        if d.small: pts = [(x * d.KX, y * d.KY) for x, y in pts]
         ys = [p[1] for p in pts]; z = []; run = []; n = len(pts)
         for y in range(math.ceil(min(ys)), math.floor(max(ys)) + 1):
             xs = sorted(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) for a, b in ((pts[i], pts[(i + 1) % n]) for i in range(n)) if (a[1] <= y < b[1]) or (b[1] <= y < a[1]))
@@ -152,13 +171,14 @@ class Page:
                 else: run.append([*e, y, y])
         if z:
             q = [p[0] for p in pts]; self.add((min(q), min(ys), max(q), max(ys)), b''.join(d.rect(c, a, y0, b, y1) for a, b, y0, y1 in run), color=c, geo=('shape', tuple((round(x), round(y)) for x, y in z)))
-        if border is not None: self.line(pts, border, w, True)
+        if border is not None: self.line(page, border, w, True)
 
     def disc(self, cx, cy, r, c, border=None, w=1):
-        self.shape([(cx + r * math.sin(i * math.pi / 14), cy - r * math.cos(i * math.pi / 14)) for i in range(28)], c, border, w)
+        self.shape([(cx + d.KY / d.KX * r * math.sin(i * math.pi / 14), cy - r * math.cos(i * math.pi / 14)) for i in range(28)], c, border, w)
 
     def picture(self, x, y, pic):
-        """pic.tiles: [(column, row, width, height, jpeg)]"""
+        """pic.tiles: [(column, row, width, height, jpeg)]. A picture is made in the size of the screen."""
+        x, y = d.px(x), d.py(y)
         if pic:
             for i, j, w, h, t in pic.tiles:
                 X, Y = x + i, y + j; jp = isinstance(t, bytes)
@@ -170,7 +190,7 @@ class Page:
     def dimh(self, x0, x1, y, c=LINE): self.line([(x0, y), (x1, y)], c); self.line([(x0 + 8, y - 4), (x0, y), (x0 + 8, y + 4)], c); self.line([(x1 - 8, y - 4), (x1, y), (x1 - 8, y + 4)], c)
 
     def bar(self, x, y, w, p, c=YELLOW):
-        self.line([(x, y - 7), (x, y + 7)], LINE); self.line([(x + w, y - 7), (x + w, y + 7)], LINE); e = int(x + w * max(0, min(1, p)))
+        self.line([(x, y - 7), (x, y + 7)], LINE); self.line([(x + w, y - 7), (x + w, y + 7)], LINE); x, y, w, _ = self.spot(x, y, w, 1); e = int(x + w * max(0, min(1, p)))
         self.add((x, y - 2, x + w, y + 2), (d.rect(c, x + 1, y - 2, e, y + 2) if e > x else b'') + (d.rect(NAVY, e + 1, y - 2, x + w - 1, y - 1) + d.rect(LINE, e + 1, y, x + w - 1, y) + d.rect(NAVY, e + 1, y + 1, x + w - 1, y + 2) if e < x + w - 2 else b''), True)
 
     def ruler(self, y, lo, hi, was, now):
@@ -240,16 +260,16 @@ class Painter:
     def _grid(self, box):
         x0, y0, x1, y1 = box; out = d.rect(self.paper, x0, y0, x1, y1)
         if self.paper == NAVY:
-            for x in GX:
+            for x in grid_x():
                 if x0 <= x <= x1: out += d.poly(GRID, [(x, y0), (x, y1)])
-            for y in GY:
+            for y in grid_y():
                 if y0 <= y <= y1: out += d.poly(GRID, [(x0, y), (x1, y)])
         return out
 
     def _blank(self):
         out = d.clear(self.paper)
         if self.paper == NAVY:
-            out += b''.join(d.rect(GRID, x, 0, x, 479) for x in GX) + b''.join(d.rect(GRID, 0, y, 271, y) for y in GY)
+            out += b''.join(d.rect(GRID, x, 0, x, d.H - 1) for x in grid_x()) + b''.join(d.rect(GRID, 0, y, d.W - 1, y) for y in grid_y())
         return out
 
     def _match(self, items):

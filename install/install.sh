@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs Blueprint for TJC on the computer that runs Klipper. Safe to run again.
+# Installs the screen program on the computer that runs Klipper. Safe to run again.
 # Klipper or its data somewhere else? KLIPPER=~/my-klipper PRINTER_DATA=~/printer_1_data MOONRAKER_PORT=7126 install/install.sh
 # It never restarts Klipper by itself and refuses to run during a print.
 set -e
@@ -15,8 +15,8 @@ P
 )"
 [ -n "$state" ] || [ -n "$force" ] || stop "Can't reach the printer to check that nothing is printing. Start Klipper and try again, or add --force."
 case "$state" in printing|paused) stop "A print is running. Run this again when it has finished.";; esac
-if [ -n "$mcu" ] && [ "$mcu" != "?" ] && [ "$mcu" != "stm32f103xe" ] && [ -z "$force" ]; then
-    stop "This printer's mainboard uses a $mcu. Blueprint is made for the Creality 4.2.2 and 4.2.7 boards with an STM32F103. Nothing was changed."
+if [ -n "$mcu" ] && [ "$mcu" != "?" ] && [ "$mcu" != "stm32f103xe" ] && [ "$mcu" != "stm32f401xc" ] && [ -z "$force" ]; then
+    stop "This printer's mainboard uses a $mcu. This works with Creality boards that have an STM32F103 (or GD32F303) or an STM32F401. Nothing was changed."
 fi
 echo "1/6 Python and compiler"
 command -v cc >/dev/null || sudo apt-get install -y -q --no-upgrade gcc libc6-dev >/dev/null
@@ -45,11 +45,11 @@ echo "4/6 Service"; sed "s|@USER@|$USER|; s|@DIR@|$(e "$dir")|; s|@PY@|$(e "$py"
 a=$data/moonraker.asvc; [ ! -f "$a" ] || grep -qx blueprint "$a" || { [ -z "$(tail -c1 "$a")" ] || echo >> "$a"; echo blueprint >> "$a"; }
 sudo systemctl daemon-reload; sudo systemctl enable -q blueprint
 echo "5/6 Updates"; m=$conf/moonraker.conf; url=
-# Only this folder's own repository, and never the original project: its version is for DWIN screens
+# Only this folder's own repository, and never the original project: that is a different program
 [ ! -e "$dir/.git" ] || url=$(git -C "$dir" remote get-url origin 2>/dev/null || true)
 case "${url,,}" in *iq860/klipper-blueprint*) url=;; esac
 if [ -f "$m" ] && grep -A8 '^\[update_manager blueprint\]' "$m" | grep -qi '^origin.*iq860/klipper-blueprint'; then
-    echo "     Note: moonraker.conf still updates the original Blueprint for DWIN screens. Remove its [update_manager blueprint] section."
+    echo "     Note: moonraker.conf still updates the original Blueprint. Remove its [update_manager blueprint] section."
 fi
 if [ -n "$url" ] && [ -f "$m" ] && ! grep -q '^\[update_manager blueprint\]' "$m"; then
     cp "$m" "$conf/moonraker-before-blueprint.conf"
@@ -57,5 +57,10 @@ if [ -n "$url" ] && [ -f "$m" ] && ! grep -q '^\[update_manager blueprint\]' "$m
 fi
 echo "6/6 Done. Nothing was restarted."; echo
 echo "What your printer offers the screen:"; (cd "$dir" && "$py" -m blueprint -c "$conf/blueprint.conf" --check) || true; echo
+if grep -qE '^[^#]*pin *[:=] *[!^~]*PB13' "$conf/printer.cfg"; then
+    echo "Note: printer.cfg uses pin PB13, usually as [output_pin beeper]. On a V2, V2 Neo or S1 that is the screen's buzzer"
+    echo "      and the relay needs it: put a # before each line of that section, or Klipper will not start with the new firmware."; echo
+fi
+echo "Which screen do you have? Set it in $conf/blueprint.conf (now: $(sed -n 's/^screen *[:=] *//p' "$conf/blueprint.conf" | grep . || echo tjc)). README, step 2."
 echo "Next: flash the mainboard (README, step 3). Do NOT flash the screen."
 echo "Then: sudo systemctl restart moonraker klipper blueprint"

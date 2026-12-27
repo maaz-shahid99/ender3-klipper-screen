@@ -11,7 +11,7 @@ class Slow(App):
     """Sends like the real relay: the program hears back when the bytes have gone out."""
     clicks = 0; shown = (); look = None
     async def send(self, data):
-        self.sent += len(data); self.panel.feed(data); self.idle = False; self.last_send = time.time(); n = self.clicks; self.look and self.look()
+        self.sent += len(data); self.panel.show(data); self.idle = False; self.last_send = time.time(); n = self.clicks; self.look and self.look()
         def done(): self.idle = True; self.shown = (*self.shown, (time.time(), n)); self.touch()
         self.loop.call_later(len(data) / RATE, done)
 

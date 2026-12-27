@@ -1,4 +1,11 @@
-"""Commands for the TJC screen of the Ender 3 V2 (TJC4827X243, 272 x 480).
+"""Commands for the knob screens of the Ender 3 V2 and its relatives.
+
+Everything is drawn with what a TJC4827X243 can do, the pickiest of the 272 x 480
+screens. use() chooses the screen, and wire() puts the commands into its words:
+  tjc    Ender 3 V2, V2 Neo, S1 ... with a TJC label    as it is
+  dwin   the same printers with a DWIN label            other brightness, text one pixel to the right
+  dacai  the same printers, Ender 3 Max Neo             no slanted lines, other brightness and pictures
+  v3se   Ender 3 V3 SE, 240 x 320 (TJC3224T132)         other command codes, smaller pages
 
 A TJC screen copies the DWIN T5UIC1 command set, but not all of it. What it can
 do was taken from Marlin, which drives real TJC screens (TJC_DISPLAY):
@@ -15,15 +22,36 @@ and colours are RGB565.
 import functools, os
 import struct
 
-W, H = 272, 480
+SCREENS = ('tjc', 'dwin', 'dacai', 'v3se')
+screen = 'tjc'
+W, H = 272, 480      # of the screen itself
+KX = KY = 1          # pages are laid out on 272 x 480; a smaller screen gets them scaled
+small = False
 TAIL = b'\xcc\x33\xc3\x3c'
 # Built-in font number -> cell size
 FONTS = {0: (6, 12), 1: (8, 16), 2: (10, 20), 3: (12, 24), 4: (14, 28), 5: (16, 32), 6: (20, 40), 7: (24, 48), 8: (28, 56), 9: (32, 64)}
 # Symbols the custom font keeps in unused slots (same places as klipper-dwin-ui)
 GLYPHS = {'°': 1, '←': 2, '→': 3, '↑': 4, '↓': 5, '…': 6, '•': 7, '±': 0x0e, '×': 0x0f, '▲': 0x10, '▼': 0x11, '►': 0x12, '◄': 0x13, '✓': 0x14, 'µ': 0x15}
 PLAIN = {'°': 'C', '←': '<', '→': '>', '↑': '^', '↓': 'v', '…': '.', '•': '*', '±': '~', '×': 'x', '▲': '^', '▼': 'v', '►': '>', '◄': '<', '✓': '*', 'µ': 'u', '’': "'", '–': '-'}
+# Letters of a small screen that take the place of the larger ones, with room for the closer lines
+SMALLER = {0: 0, 1: 0, 2: 1, 3: 1, 4: 1, 5: 3, 6: 3, 7: 5, 8: 5, 9: 6}
 pictures = False     # True: send JPEG pictures (System > Screen > Pictures tests this)
 SMALLEST, LARGEST = 1, 5     # fonts built into a TJC screen; larger text is drawn with boxes
+
+
+def use(name):
+    """Choose the screen. Before anything is drawn."""
+    global screen, W, H, KX, KY, small, SMALLEST
+    if name not in SCREENS: raise ValueError('unknown screen %r' % name)
+    screen = name; small = name == 'v3se'; W, H = (240, 320) if small else (272, 480); SMALLEST = 0 if small else 1
+    KX, KY = (W / 272, H / 480) if small else (1, 1)
+
+
+def px(x): return round(x * KX) if small else x      # a place on the page -> on the screen
+def py(y): return round(y * KY) if small else y
+def lx(w): return w / KX if small else w             # and back
+def ly(h): return h / KY if small else h
+def has_pictures(): return screen != 'v3se'          # JPEG over the cable is not known to work there
 
 
 def rgb(h):
@@ -131,6 +159,54 @@ def text(x, y, s, font, fg, bg=None):
     return out
 
 
+# ---- the words of each screen ----
+def stairs(x0, y0, x1, y1):
+    """A slanted line as level and upright pieces, for a screen that has no other lines."""
+    dx, dy = abs(x1 - x0), abs(y1 - y0); steep = dy > dx; n = max(dx, dy); run = []
+    for i in range(n + 1):
+        a = (y0 if steep else x0) + (i if (y1 > y0 if steep else x1 > x0) else -i); o = (2 * i * min(dx, dy) + n) // (2 * n) if n else 0; b = (x0 if steep else y0) + (o if (x1 > x0 if steep else y1 > y0) else -o)
+        if run and run[-1][2] == b: run[-1][1] = a
+        else: run.append([a, a, b])
+    return [(b, min(a, e), b, max(a, e)) if steep else (min(a, e), b, max(a, e), b) for a, e, b in run]
+
+
+V3_FONT = {0: 1, 1: 2, 3: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8}
+
+
+def _v3se(c, p, st):
+    """The Ender 3 V3 SE takes colours apart from shapes, and shows everything at once."""
+    def ink(fg, bg=None):
+        bg = st['bg'] if bg is None else bg
+        if (st['fg'], st['bg']) == (fg, bg): return b''
+        st.update(fg=fg, bg=bg); return frame(0x40, struct.pack('>HH', fg, bg))
+    if c == 0x00: return frame(0x00)
+    if c == 0x01: k, = struct.unpack('>H', p); return ink(st['fg'] or 0, k) + frame(0x52)
+    if c == 0x03: k, = struct.unpack('>H', p[:2]); return ink(k) + frame(0x51, p[2:])
+    if c == 0x05: m, k = struct.unpack('>BH', p[:3]); return ink(k) + frame(0x5B if m else 0x59, p[3:])
+    if c == 0x11:
+        m, fg, bg, x, y = struct.unpack('>BHHHH', p[:9]); return frame(0x98, struct.pack('>HHBBBHH', x, y, 0, 0x02 | m & 0x40, V3_FONT[m & 15], fg, bg) + p[9:])
+    if c == 0x30: return frame(0x5F, bytes((round((p[0] - 6) * 60 / 34) + 4 if p[0] else 0,)))
+    return b''   # upright, update and pictures: not needed or not there
+
+
+def wire(data):
+    """The commands in the words of this screen."""
+    if screen == 'tjc' or not data: return data
+    out = bytearray(); i = 0; st = {'fg': None, 'bg': 0}
+    while i < len(data):
+        j = data.find(TAIL, i + 2)
+        if data[i] != 0xAA or j < 0: raise ValueError('not a command at %d' % i)
+        c, p = data[i + 1], data[i + 2:j]; f = data[i:j + 4]; i = j + 4
+        if screen == 'v3se': f = _v3se(c, p, st)
+        elif c == 0x30: f = frame(0x30, bytes((0 if not p[0] else max(8, round((p[0] - 6) * 255 / 34)) if screen == 'dwin' else 4 + round((p[0] - 6) * 59 / 34),)))
+        elif screen == 'dwin' and c == 0x11: x, = struct.unpack('>H', p[5:7]); f = frame(c, p[:5] + struct.pack('>H', max(0, x - 1)) + p[7:])
+        elif screen == 'dacai' and c == 0x03:
+            k, *q = struct.unpack('>HHHHH', p); f = b''.join(frame(0x05, struct.pack('>BHHHHH', 1, k, *v)) for v in stairs(*q))
+        elif screen == 'dacai' and c == 0x24: x, y, _, a = struct.unpack('>HHBH', p); f = frame(0x70, struct.pack('>HHH', x, y, a))
+        out += f
+    return bytes(out)
+
+
 def picture(x, y, jpeg, addr=0):
     """Store a small JPEG in the screen's memory and show it."""
     if len(jpeg) > 32768 - addr:
@@ -195,3 +271,6 @@ def flat_boxes(tile):
     w, h = tile.size; b = tile.tobytes(); n = sorted(set(b), key=lambda v: -b.count(v)); out = [(rgb(SHADES[n[0]]), 0, 0, w - 1, h - 1)]
     for v in n[1:]: out += [(rgb(SHADES[v]), *q) for q in boxes([[c == v for c in b[y * w:y * w + w]] for y in range(h)])]
     return out
+
+
+use(os.environ.get('BLUEPRINT_SCREEN', 'tjc'))   # for tests and the preview; blueprint.conf decides otherwise

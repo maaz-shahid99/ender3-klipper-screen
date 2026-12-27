@@ -6,7 +6,7 @@ import fake
 from blueprint.app import App, settings
 import blueprint.app; blueprint.app.CALM = 0   # this test presses at once
 from blueprint.panel import Panel
-from blueprint import screens as S
+from blueprint import dwin, screens as S
 errs = []
 
 
@@ -52,7 +52,7 @@ async def one(kind, drop, port, change=()):
     if kind.startswith('no bed heater'): bad |= {x for x in f.log if 'heater_bed' in x or x.startswith(('M190', 'M106'))}
     if kind.startswith('hotter'): bad |= {x for x in f.log if 'HEATER=heater_bed' in x and float(x.split('TARGET=')[1]) > 85} | {x for x in f.log if x.startswith('G1 E') and abs(float(x.split()[1][1:])) > 50}
     for pg in (S.Setup, S.LevelMenu, S.Level, S.Mapping, S.Probing, S.Tune, S.Preheat):   # every page that depends on the set-up, drawn once
-        s = pg(a); q = __import__('blueprint.page', fromlist=['Page']).Page(); s.draw(q); assert all(i.box[2] <= 271 and i.box[3] <= 479 for i in q.items)
+        s = pg(a); q = __import__('blueprint.page', fromlist=['Page']).Page(); s.draw(q); assert all(i.box[2] < dwin.W and i.box[3] < dwin.H for i in q.items)
         if pg is S.Mapping:
             cols, rows, pts = s.points(); off = a.P.probe('x_offset', 0) or 0, a.P.probe('y_offset', 0) or 0; f.st['toolhead']['homed_axes'] = 'xyz'; a.P.s['toolhead']['homed_axes'] = 'xyz'; a.P.s.setdefault('heater_bed', {})['target'] = 0
             for _, _, x, y in pts: a.P.s['motion_report'] = {'live_position': [x - off[0], y - off[1], 5, 0]}; s.draw(__import__('blueprint.page', fromlist=['Page']).Page())

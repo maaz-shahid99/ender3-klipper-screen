@@ -71,7 +71,7 @@ class PartWorker:
                 self.shape = p.shape; self.layers, self.height = p.layers, p.height; self.wake()
                 if self.shape == 'flat': self.box = (14, 44, 244, 213)
                 else:
-                    self.box = (12, 20, 148, 300) if self.shape == 'tall' else (14, 26, 226, 222); p.best_view(self.box[2], self.box[3]); self._marks(p)
+                    self.box = (12, 20, 148, 300) if self.shape == 'tall' else (14, 26, 226, 222); p.best_view(d.px(self.box[2]), d.py(self.box[3])); self._marks(p)
                 self.part = p; self.state = 'ready'
         except Exception as e:
             self.state = 'failed'; self.error = str(e)
@@ -80,10 +80,11 @@ class PartWorker:
     def _marks(self, p):
         """Where the height line goes. Tall: from the highest corner to the bed below it, to scale.
         Wide: beside the whole drawing, because there most of its height is depth."""
-        self.x = self.box[0] + (self.box[2] - p.w) // 2 if self.shape == 'wide' else self.box[0]
-        self.y = self.box[1] + (self.box[3] - p.h) // 2 if self.shape == 'wide' else self.box[1] + self.box[3] - p.h
+        w, h = d.lx(p.w), d.ly(p.h)   # the picture has the size of the screen, the page may be larger
+        self.x = self.box[0] + (self.box[2] - w) // 2 if self.shape == 'wide' else self.box[0]
+        self.y = self.box[1] + (self.box[3] - h) // 2 if self.shape == 'wide' else self.box[1] + self.box[3] - h
         top, foot = (int(p.tip + .5), min(p.h - 1, int(p.foot + .5))) if self.shape == 'tall' else (1, p.h - 2); p.marks(top, foot)
-        self.tip, self.base, self.right = self.y + top, self.y + foot, self.x + p.w; self.up = (foot - top) / max(p.height, .01)
+        self.tip, self.base, self.right = self.y + d.ly(top), self.y + d.ly(foot), self.x + w; self.up = d.ly(foot - top) / max(p.height, .01)
 
     def advance(self, pos, final=False):
         """Bring the picture up to this place in the file. Call off the main thread."""
@@ -94,7 +95,7 @@ class PartWorker:
             self.frac = (seg - whole) / max(1, p.layer_end(layer) - whole); self.layer, self.z = layer, p.layer_z(layer)
             if self.shape == 'flat':
                 if seg == self.last: return False
-                x, y, w, h = self.box; raw, self.head = p.flat(layer, seg, w, h, x, y); pic = Pic(w, h); pic.put(0, Image.frombytes('RGB', (w, h), raw)); self.pic = pic; self.last = seg; self.x, self.y = x, y; return True
+                x, y, w, h = self.box; sw, sh = d.px(w), d.py(h); raw, self.head = p.flat(layer, seg, sw, sh, d.px(x), d.py(y)); pic = Pic(sw, sh); pic.put(0, Image.frombytes('RGB', (sw, sh), raw)); self.pic = pic; self.last = seg; self.x, self.y = x, y; return True
             # Whole layers only: half a layer is less than one pixel high
             show = seg if final or self.frac > .98 else whole or seg
             if show == self.last and self.pic: return False
@@ -103,7 +104,7 @@ class PartWorker:
             fresh = self.pic is None; pic = Pic(p.w, p.h); S = Pic.STEP
             if not fresh: pic.rowsdata = dict(self.pic.rowsdata); pic.raw = dict(self.pic.raw)
             r0, r1 = (0, p.h - 1) if fresh or final else (rng[0] // S * S, min(p.h - 1, rng[1] // S * S + S - 1))
-            pic.put(r0, Image.frombytes('RGB', (p.w, r1 - r0 + 1), p.rows(r0, r1, not final, self.x, self.y))); self.pic = pic; self.last = show; return True
+            pic.put(r0, Image.frombytes('RGB', (p.w, r1 - r0 + 1), p.rows(r0, r1, not final, d.px(self.x), d.py(self.y)))); self.pic = pic; self.last = show; return True
 
 
 def hm(s):

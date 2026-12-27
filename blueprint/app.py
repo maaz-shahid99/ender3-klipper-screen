@@ -1,4 +1,4 @@
-"""Blueprint for TJC: the Ender 3 V2 TJC screen as a Klipper interface."""
+"""The knob screen of an Ender 3 V2, V2 Neo, S1 or V3 SE as a Klipper interface."""
 import argparse, asyncio, base64, configparser, glob, json, zlib, logging, os, re, sys, tempfile, time
 from . import dwin as d, screens as S
 from .net import Closed, Klipper, Moonraker, Refused, quote
@@ -8,10 +8,11 @@ from .printer import WATCH, PartWorker, Printer, blueprint_photo
 log = logging.getLogger('blueprint')
 HOLD = .6
 CALM = .7   # seconds after a page changed by itself in which a press is not meant for it
-DEFAULTS = dict(name='Ender 3', author='', klipper='~/printer_data/comms/klippy.sock', moonraker='http://127.0.0.1:7125', brightness=80, sleep_brightness=35, sleep_print=10, sleep_dry=2, sleep_idle=10, sleep_off=20, sleep_dark=False, pictures=False,
+DEFAULTS = dict(name='Ender 3', author='', screen=os.environ.get('BLUEPRINT_SCREEN', 'tjc'), klipper='~/printer_data/comms/klippy.sock', moonraker='http://127.0.0.1:7125', brightness=80, sleep_brightness=35, sleep_print=10, sleep_dry=2, sleep_idle=10, sleep_off=20, sleep_dark=False, pictures=False,
                 knob_reversed=False, clicks=True, load_temp=200, load_mm=450, level_bed=60, screw_ok=3, presets='PLA 210 60, PETG 235 75', macros_hide='start_print end_print pause resume cancel_print set_pause_next_layer set_pause_at_layer set_print_stats_info prime_line')
 
 
+CHIPS = ('stm32f103xe', 'stm32f401xc')
 LIMITS = dict(brightness=(10, 100), sleep_brightness=(5, 100), sleep_print=(0, 1440), sleep_dry=(0, 1440), sleep_idle=(0, 1440), sleep_off=(0, 1440), load_temp=(170, 300), load_mm=(80, 3000), level_bed=(0, 120), screw_ok=(1, 60))
 
 
@@ -32,6 +33,8 @@ def settings(path):
         m = re.match(r'\s*(.+?)\s+(\d+)[^\s\d]*\s+(\d+)[^\s\d]*\s*$', x)
         if m: good.append((m[1], int(m[2]), int(m[3])))
         else: log.warning('preset %r is not valid: it needs a name, a nozzle and a bed temperature', x.strip())
+    c['screen'] = c['screen'].strip().lower()
+    if c['screen'] not in d.SCREENS: log.warning('screen %r is not known, so tjc is used. It can be: %s', c['screen'], ', '.join(d.SCREENS)); c['screen'] = 'tjc'
     c['presets'] = good; c['macros_hide'] = c['macros_hide'].lower(); return c
 
 
@@ -43,7 +46,7 @@ class App:
             try:
                 j = json.load(open(state)); self.saved = {k: limited(k, v) if k in LIMITS else v for k, v in (j if isinstance(j, dict) else {}).items() if k not in DEFAULTS or type(v) is type(DEFAULTS[k])}; conf.update({k: v for k, v in self.saved.items() if k in DEFAULTS})
             except (ValueError, OSError): pass
-        d.pictures = bool(conf['pictures'])
+        d.use(conf['screen']); d.pictures = bool(conf['pictures']) and d.has_pictures()
         self.P = Printer(conf); self.painter = Painter(); self.stack = [S.Loading(self)]; self.k = None; self.web = Moonraker(conf['moonraker']); self.address = ''
         self.dirty = asyncio.Event(); self.soon = asyncio.Event(); self.idle = True; self.relay = panel is not None; self.lines_to = None; self.pending = {}; self.value = 0; self.nudge = 0; self.photos = {}; self.asked = set(); self.hist = {}
         self.part = PartWorker(self.touch_threadsafe); self.busy = 0; self.last_input = time.time(); self.down_at = None; self.held = False; self.was = {}; self.sleeping = False; self.temps = {}; self.last_turn = 0; self.tasks = set(); self.light = None; self.sent = 0; self.last_send = 0; self.jogging = False; self.jog_to = {}; self.jogged = {}; self.job_busy = None; self.z_want = None; self.z_ok = 0; self.z_n = 0; self.is_down = False; self.down_on = None; self.mine = None; self.page_seen = None; self.page_at = 0; self.own = True; self.held_value = 0; self.marks = {}; self.waiting = False; self.hurt = False; self.cancelling = False; self.before = None; self.auto = False
@@ -287,7 +290,7 @@ class App:
 
     def set_pictures(self, on):
         """Real pictures or boxes. Everything drawn so far was made for the other kind."""
-        self.set('pictures', bool(on)); d.pictures = bool(on); self.photos.clear(); self.asked = {x for x in self.asked if not isinstance(x, tuple)}
+        self.set('pictures', bool(on)); d.pictures = bool(on) and d.has_pictures(); self.photos.clear(); self.asked = {x for x in self.asked if not isinstance(x, tuple)}
         w = self.part; w.state != 'none' and w.clear(); w.name = None; self.repaint()
 
     # ---- updates, through Moonraker's update manager ----
@@ -336,7 +339,7 @@ class App:
             self.asked.add(('p', k)); t = next((t for t in th if t['width'] >= 200), th[-1])
             async def get():
                 try:
-                    raw = await self.web.get('/server/files/gcodes/' + quote(os.path.join(os.path.dirname(path), t['relative_path'])), raw=True); pic = await self.loop.run_in_executor(None, blueprint_photo, raw, w, h, x, y)
+                    raw = await self.web.get('/server/files/gcodes/' + quote(os.path.join(os.path.dirname(path), t['relative_path'])), raw=True); pic = await self.loop.run_in_executor(None, blueprint_photo, raw, d.px(w), d.py(h), d.px(x), d.py(y))
                     if len(self.photos) > 24: self.photos.pop(next(iter(self.photos)))
                     self.photos[k] = pic
                 except Exception as e: log.info('preview of %s: %s', path, e)
@@ -598,8 +601,8 @@ class App:
 
     async def send(self, data):
         self.sent += len(data)
-        if self.panel: self.panel.feed(data); return
-        self.idle = False; self.line = d.pieces(data); await self.put()
+        if self.panel: self.panel.show(data); return
+        self.idle = False; self.line = d.pieces(d.wire(data)); await self.put()
 
     async def put(self):
         """The screen can hold about 4000 bytes that it has not drawn yet, and loses what comes on top of that without a word.
@@ -681,13 +684,13 @@ def check(conf):
     P = Printer(conf); P.cfg = st['configfile'].get('settings', {}); mcu = (st.get('mcu', {}).get('mcu_constants') or {}).get('MCU', '?')
     try: ver = get('/machine/update/status')['version_info'].get('blueprint', {})
     except (OSError, KeyError, ValueError): ver = None
-    rows = [('Mainboard chip', 'ok' if mcu == 'stm32f103xe' else 'needed', 'This board has a %s. The relay firmware is made for the STM32F103.' % mcu), ('Screen relay', 'ok' if 'blueprint_lcd' in P.cfg else 'needed', 'Add [blueprint_lcd] to printer.cfg. install.sh does it for you.')] + P.setup(ver)
+    rows = [('Mainboard chip', 'ok' if mcu in CHIPS else 'needed', 'This board has a %s. The relay firmware is made for the STM32F103 and STM32F401.' % mcu), ('Screen relay', 'ok' if 'blueprint_lcd' in P.cfg else 'needed', 'Add [blueprint_lcd] to printer.cfg. install.sh does it for you.')] + P.setup(ver)
     for n, s, how in rows: print('  %-22s %s' % (n, {'ok': 'on', 'needed': 'NEEDED.  ', 'optional': 'not set up.  '}[s] + ('' if s == 'ok' else how)))
     bad = [n for n, s, _ in rows if s == 'needed']; print('\n' + ('Still needed: ' + ', '.join(bad) + '.' if bad else 'The basics are in place. Whatever is not set up is left out on the screen.')); return 1 if bad else 0
 
 
 def cli():
-    a = argparse.ArgumentParser(prog='blueprint', description=__doc__); a.add_argument('-c', '--config', default='~/printer_data/config/blueprint.conf'); a.add_argument('--preview', metavar='PRINTER', help='show the interface in a browser, connected to this printer, without changing anything on it'); a.add_argument('--control', action='store_true', help='with --preview: let it control the printer'); a.add_argument('--port', type=int, default=8272); a.add_argument('--knob', metavar='STEPS', help='turn the knob of the running screen: "turn 1, press, hold, wait 0.5, where"'); a.add_argument('--check', nargs='?', const='', metavar='PRINTER', help='list what this printer offers the screen and what to add for the rest'); a.add_argument('-v', action='store_true'); o = a.parse_args()
+    a = argparse.ArgumentParser(prog='blueprint', description=__doc__); a.add_argument('-c', '--config', default='~/printer_data/config/blueprint.conf'); a.add_argument('--preview', metavar='PRINTER', help='show the interface in a browser, connected to this printer, without changing anything on it'); a.add_argument('--control', action='store_true', help='with --preview: let it control the printer'); a.add_argument('--port', type=int, default=8272); a.add_argument('--screen', choices=d.SCREENS, help='use this screen instead of the one in the settings'); a.add_argument('--knob', metavar='STEPS', help='turn the knob of the running screen: "turn 1, press, hold, wait 0.5, where"'); a.add_argument('--check', nargs='?', const='', metavar='PRINTER', help='list what this printer offers the screen and what to add for the rest'); a.add_argument('-v', action='store_true'); o = a.parse_args()
     logging.basicConfig(level=logging.DEBUG if o.v else logging.INFO, format='%(levelname)s %(message)s'); logging.getLogger('PIL').setLevel(logging.INFO); logging.getLogger('asyncio').setLevel(logging.WARNING); cfg = settings(os.path.expanduser(o.config)); panel = None
     if o.check is not None:
         if o.check: cfg['moonraker'] = 'http://%s' % (o.check if ':' in o.check else o.check + ':7125')
@@ -698,7 +701,8 @@ def cli():
         for ln in f: print(ln, end='')
         return
     state = os.path.join(os.path.dirname(os.path.dirname(os.path.expanduser(cfg['klipper']))), 'blueprint-state.json')
-    if o.preview: from .panel import Panel; panel = Panel(); h = o.preview.replace('http://', '').strip('/').split(':')[0]; cfg['klipper'] = 'ws://%s:7125/klippysocket' % h; cfg['moonraker'] = 'http://%s:7125' % h; state = None
+    if o.screen: cfg['screen'] = o.screen
+    if o.preview: from .panel import Panel; d.use(cfg['screen']); panel = Panel(); h = o.preview.replace('http://', '').strip('/').split(':')[0]; cfg['klipper'] = 'ws://%s:7125/klippysocket' % h; cfg['moonraker'] = 'http://%s:7125' % h; state = None
     async def go():
         app = App(cfg, state, bool(o.preview) and not o.control, panel)
         if panel: from .viewer import serve; await serve(app, o.port); app.address = cfg['moonraker'][7:].split(':')[0]

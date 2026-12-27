@@ -2,7 +2,7 @@
 import math, os, time
 from . import art, dwin as d
 from .page import *
-from . import __version__ as VERSION
+from . import REPO, __version__ as VERSION
 from .printer import clock, hm, pretty
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets')
@@ -239,7 +239,7 @@ class Finished(Screen):
     def __init__(self, a, snap): super().__init__(a); self.f = snap
     def draw(self, p):
         a, P, f = self.a, self.P, self.f; w = a.part; tall = w.pic and w.shape == 'tall'; p.text(8 if tall else 12, 6, 'Finished', 4 if tall else 5, YELLOW)
-        if w.pic and w.shape != 'flat': p.picture(268 - w.pic.w if tall else w.x, w.y if tall else w.y + 14, w.pic)
+        if w.pic and w.shape != 'flat': p.picture(268 - d.lx(w.pic.w) if tall else w.x, w.y if tall else w.y + 14, w.pic)
         else:
             ph = a.photo(f['file'], 200, 200, 36, 44); ph and p.picture(36, 44, ph)
         y = 330 if tall else 262
@@ -551,7 +551,7 @@ class Map(Screen):
             # Many small patches: cheaper as one picture than as separate lines
             from PIL import Image, ImageDraw
             from .printer import Pic, paper
-            k3 = 3; x0, y0, w, h = 14, 74, 244, 212; im = paper(w, h, x0, y0).resize((w * k3, h * k3), 0); D = ImageDraw.Draw(im); q3 = lambda c: ((c[0] - x0) * k3, (c[1] - y0) * k3)
+            k3 = 3; x0, y0, w, h = 14, 74, d.px(244), d.py(212); im = paper(w, h, d.px(x0), d.py(y0)).resize((w * k3, h * k3), 0); D = ImageDraw.Draw(im); q3 = lambda c: ((c[0] - x0) * d.KX * k3, (c[1] - y0) * d.KY * k3)
             for a_, b_ in zip(f, f[1:] + f[:1]):
                 L = math.dist(a_, b_); s_ = 0
                 while s_ < L: e = min(L, s_ + 6); D.line([q3((a_[0] + (b_[0] - a_[0]) * u / L, a_[1] + (b_[1] - a_[1]) * u / L)) for u in (s_, e)], fill='#9CC2F7', width=3); s_ += 12
@@ -643,9 +643,10 @@ class Setup(Screen):
 class About(Screen):
     """Who made this, where it lives, and its updates."""
     def __init__(self, a): super().__init__(a); a.spawn(a.look_for_update())
-    def qr(self, p, x, y, k=3):
-        """Plain boxes, not a picture: sharper, and the screen's JPEG decoder spoils a corner of it."""
-        m = [[v == '1' for v in r] for r in open(os.path.join(ASSETS, 'qr.txt')).read().split()]; n = len(m); w = (n + 8) * k; out = d.rect(WHITE, x, y, x + w - 1, y + w - 1)
+    def qr(self, p, x, y, k=3, edge=4):
+        """Plain boxes, not a picture: sharper, and the screen's JPEG decoder spoils a corner of it. Always square."""
+        x, y = d.px(x), d.py(y)
+        m = [[v == '1' for v in r] for r in open(os.path.join(ASSETS, 'qr.txt')).read().split()]; n = len(m); w = (n + 2 * edge) * k; out = d.rect(WHITE, x, y, x + w - 1, y + w - 1)
         for r in range(n):
             for c in range(n):
                 if not m[r][c]: continue
@@ -653,17 +654,17 @@ class About(Screen):
                 while e + 1 < n and m[r][e + 1]: e += 1
                 while b + 1 < n and all(m[b + 1][c:e + 1]): b += 1
                 for q in range(r, b + 1): m[q][c:e + 1] = [False] * (e + 1 - c)
-                out += d.rect(NAVY, x + (c + 4) * k, y + (r + 4) * k, x + (e + 5) * k - 1, y + (b + 5) * k - 1)
+                out += d.rect(NAVY, x + (c + edge) * k, y + (r + edge) * k, x + (e + edge + 1) * k - 1, y + (b + edge + 1) * k - 1)
         p.add((x, y, x + w - 1, y + w - 1), out, True)
     def draw(self, p):
-        a = self.a; who = a.conf['author'].strip()[:13]; ini = ''.join(w[0] for w in who.split()[:2]).upper(); p.fill(12, 14, 90, 90, NAVY, WHITE, 2)
-        if ini: p.text(57 - 16 * len(ini), 27, ini, 9, YELLOW)
-        p.text(114, 14, 'TJC Screen', 4); p.text(114, 46, 'for Klipper', 1, LINE); p.text(114, 64, 'TJC version by' if who else 'TJC version', 1, LINE)
+        a = self.a; who = a.conf['author'].strip()[:13]; ini = ''.join(w[0] for w in who.split()[:2]).upper() or 'E3'; p.fill(12, 14, 90, 90, NAVY, WHITE, 2)
+        p.text(57 - 16 * len(ini), 27, ini, 9, YELLOW)
+        p.text(114, 14, 'Ender 3', 4); p.text(114, 46, 'screen for Klipper', 1, LINE); who and p.text(114, 64, 'made by', 1, LINE)
         if who: p.text(114, 82, who, 3, YELLOW)
-        p.line([(12, 118), (260, 118)], LINE); p.para(12, 128, 'Based on Blueprint %s by iQ860' % VERSION, 2, WHITE)
-        p.text(130, 186, 'Scan me', 3, WHITE); p.para(130, 216, 'The original project by iQ860', 1, LINE, 134); p.text(12, 304, 'github.com/iq860/', 1, LINE); p.text(12, 322, 'klipper-blueprint', 1, LINE)
+        p.line([(12, 118), (260, 118)], LINE); p.text(12, 128, 'On GitHub', 1, LINE); p.text(12, 146, REPO.split('/')[0] + '/', 2, WHITE); p.text(12, 168, REPO.split('/')[1], 2, WHITE)
+        p.text(146, 210, 'Scan me', 3, WHITE); p.para(146, 244, 'Code, help and new versions', 1, LINE, 114)
         u = a.update_text(); p.fill(0, 346, 272, 90, NAVY, LINE); p.text(12, 354, u[0], 2, YELLOW if a.update_ready() else WHITE); p.para(12, 380, u[1], 1, LINE)
-        self.qr(p, 12, 184)
+        self.qr(p, 12, 189, edge=3) if d.small else self.qr(p, 12, 200)
         p.acts(([('u', 'Update', self.update)] if a.update_ready() else [('c', 'Check', lambda: a.spawn(a.look_for_update(True)))]) + [('b', 'Back', self.back)])
         p.start = 'u' if a.update_ready() else 'b'
     def update(self):
@@ -695,11 +696,11 @@ class Macros(Screen):
 class ScreenSet(Screen):
     def draw(self, p):
         a, c = self.a, self.a.conf; b = a.value if self.editing and p.sel == 'b' else c['brightness']; p.text(14, 12, 'Brightness', 2, LINE); p.big(8, 40, '%d' % b, '%'); p.ruler(174, 0, 100, c['brightness'], b); p.text(8, 192, 0, 1, LINE); p.text(204, 192, 100, 1, LINE, align='right', w=60)
-        p.rows([('b', 'Brightness', '%d%%' % b, Edit(lambda: c['brightness'], lambda v: a.set('brightness', int(v)), 5, 10, 100, live=True)), ('s', 'Sleep', 'Settings', lambda: a.go(SleepSet(a))), ('k', 'Knob', 'Reversed' if c['knob_reversed'] else 'Normal', lambda: a.set('knob_reversed', not c['knob_reversed'])), ('c', 'Clicks', 'On' if c['clicks'] else 'Off', lambda: a.set('clicks', not c['clicks'])), ('p', 'Pictures', 'Real' if c['pictures'] else 'Boxes', lambda: a.go(PicTest(a))), ('r', 'Redraw', 'All', a.repaint)], 216, 36); p.acts([('q', 'Back', self.back)])
+        p.rows([('b', 'Brightness', '%d%%' % b, Edit(lambda: c['brightness'], lambda v: a.set('brightness', int(v)), 5, 10, 100, live=True)), ('s', 'Sleep', 'Settings', lambda: a.go(SleepSet(a))), ('k', 'Knob', 'Reversed' if c['knob_reversed'] else 'Normal', lambda: a.set('knob_reversed', not c['knob_reversed'])), ('c', 'Clicks', 'On' if c['clicks'] else 'Off', lambda: a.set('clicks', not c['clicks'])), *([('p', 'Pictures', 'Real' if c['pictures'] else 'Boxes', lambda: a.go(PicTest(a)))] if d.has_pictures() else []), ('r', 'Redraw', 'All', a.repaint)], 216, 36); p.acts([('q', 'Back', self.back)])
 
 
 class PicTest(Screen):
-    """Some TJC screens can show small pictures sent over the cable, others need newer software for it. Only the eye can tell."""
+    """Some screens can show small pictures sent over the cable, others need newer software for it. Only the eye can tell."""
     tiles = None
     def draw(self, p):
         a = self.a; p.head('Picture test', 'Look inside the two frames')

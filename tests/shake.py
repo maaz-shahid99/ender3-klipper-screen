@@ -16,7 +16,7 @@ async def main():
     pages = [getattr(S, n) for n in ('Files', 'Filament', 'Preheat', 'Move', 'LevelMenu', 'System', 'ScreenSet', 'Advanced', 'Nudge', 'Tune') if hasattr(S, n)]
     panel = Panel(); painter = Painter(); tries = collections.Counter(); bad = collections.Counter(); end = time.time() + SECONDS; saved = 0
     def step(budget):
-        s, p = a.page(); out, more = painter.update(p, s.name(), budget); panel.feed(out + d.UPDATE); return more
+        s, p = a.page(); out, more = painter.update(p, s.name(), budget); panel.show(out + d.UPDATE); return more
     def drain():
         a.last_turn = 0
         for _ in range(400):
@@ -34,7 +34,7 @@ async def main():
         for _ in range(rnd.randint(1, 6)):
             for _ in range(rnd.randint(0, 5)): step(rnd.choice((150, 300, 300, 700, 1500)))
             a.top.editing = False; a.turn(rnd.choice((1, 1, -1, 2))); did.append('turn'); a.last_turn = rnd.choice((time.time(), 0))
-        drain(); s, p = a.page(); clean = Panel(); b, _ = Painter().update(p, s.name(), 10 ** 9); clean.feed(b + d.UPDATE); k = s.name(); tries[k] += 1
+        drain(); s, p = a.page(); clean = Panel(); b, _ = Painter().update(p, s.name(), 10 ** 9); clean.show(b + d.UPDATE); k = s.name(); tries[k] += 1
         box = ImageChops.difference(panel.view().convert('RGB'), clean.view().convert('RGB')).getbbox()
         if box:
             bad[k] += 1

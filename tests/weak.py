@@ -49,7 +49,7 @@ async def main():
             go()
             for _ in range(rnd.randint(1, 4)):
                 await asyncio.sleep(rnd.uniform(.02, .6)); t = time.time(); n = len(w.marks); a.top.editing = False; a.knob(rnd.choice((1, 1, -1)), 0, False); await asyncio.sleep(.03); ms.append((t, n))
-            await rest(); s, p = a.page(); clean = Panel(); b, _ = Painter().update(p, s.name(), 10 ** 9); clean.feed(b + d.UPDATE); tries[s.name()] += 1
+            await rest(); s, p = a.page(); clean = Panel(); b, _ = Painter().update(p, s.name(), 10 ** 9); clean.show(b + d.UPDATE); tries[s.name()] += 1
             box = ImageChops.difference(w.panel.view().convert('RGB'), clean.view().convert('RGB')).getbbox()
             if box: bad[s.name()] += 1; bad[s.name()] < 2 and print('WRONG', s.name(), box, flush=True); a.repaint(); await rest()
     lat = [round((k[2] - t) * 1000) for t, n in ms for k in w.marks[n:n + 1] if k[2]]

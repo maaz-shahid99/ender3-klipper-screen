@@ -1,7 +1,9 @@
-// Relay for the Ender 3 V2 style DWIN screen on a Creality 4.2.x board
+// Relay for the knob screens of Creality's Ender 3 family, 115200 baud
 //
-// Screen: USART3 (PB10 = board TX, PB11 = board RX) at 115200 baud.
-// Knob:   PB14 press, PB15 and PB12 rotation.  Buzzer: PB13.
+//            board TX, RX          press  rotation    buzzer
+// default    PB10 PB11 (USART3)    PB14   PB15 PB12   PB13    4.2.2, 4.2.7
+// S1         PA2  PA3  (USART2)    PB14   PB15 PB12   PB13    CR-FDM24S1_301
+// V3SE       PA2  PA3  (USART2)    PB1    PA11 PA12   PB0     CR4NS200320C13/C14
 //
 // The host sends opaque screen bytes; this file never parses them. Every byte
 // is accounted for (sent/dropped counters), so the host can keep a window and
@@ -23,8 +25,45 @@
 #include "internal.h" // enable_pclock
 #include "sched.h" // DECL_TASK
 
-DECL_CONSTANT_STR("RESERVE_PINS_blueprint_lcd",
-                  "PB10,PB11,PB12,PB13,PB14,PB15");
+#if CONFIG_BLUEPRINT_LCD_S1
+  DECL_CONSTANT_STR("RESERVE_PINS_blueprint_lcd",
+                    "PA2,PA3,PB12,PB13,PB14,PB15");
+#elif CONFIG_BLUEPRINT_LCD_V3SE
+  DECL_CONSTANT_STR("RESERVE_PINS_blueprint_lcd",
+                    "PA2,PA3,PA11,PA12,PB0,PB1");
+#else
+  DECL_CONSTANT_STR("RESERVE_PINS_blueprint_lcd",
+                    "PB10,PB11,PB12,PB13,PB14,PB15");
+#endif
+
+#if CONFIG_BLUEPRINT_LCD_S1 || CONFIG_BLUEPRINT_LCD_V3SE
+  // On a 4.2.x board PA2 is the BED HEATER, and an idle serial port holds its
+  // pin high. In case this firmware ends up on the wrong board, the port stays
+  // off until the host asks for it. Klipper only does that after it accepted
+  // printer.cfg, and it refuses one that uses PA2 for something else.
+  #define WAIT_FOR_HOST 1
+  #define LCD_USART USART2
+  #define LCD_IRQn USART2_IRQn
+  #define GPIO_TX GPIO('A', 2)
+  #define GPIO_RX GPIO('A', 3)
+#else
+  #define WAIT_FOR_HOST 0
+  #define LCD_USART USART3
+  #define LCD_IRQn USART3_IRQn
+  #define GPIO_TX GPIO('B', 10)
+  #define GPIO_RX GPIO('B', 11)
+#endif
+#if CONFIG_BLUEPRINT_LCD_V3SE
+  #define GPIO_PRESS GPIO('B', 1)
+  #define GPIO_KNOB_A GPIO('A', 11)
+  #define GPIO_KNOB_B GPIO('A', 12)
+  #define GPIO_BUZZER GPIO('B', 0)
+#else
+  #define GPIO_PRESS GPIO('B', 14)
+  #define GPIO_KNOB_A GPIO('B', 15)
+  #define GPIO_KNOB_B GPIO('B', 12)
+  #define GPIO_BUZZER GPIO('B', 13)
+#endif
 DECL_CONSTANT("BLUEPRINT_LCD_VERSION", 1);
 
 #define TX_SIZE 1024 // power of two
@@ -38,7 +77,7 @@ DECL_CONSTANT("BLUEPRINT_LCD_BUFFER", TX_SIZE);
 static struct {
     uint8_t tx[TX_SIZE], rx[RX_SIZE];
     volatile uint32_t head, tail; // running byte counts
-    volatile uint8_t rx_len;
+    volatile uint8_t rx_len, open;
     uint32_t acked, dropped, dropped_acked;
     // knob
     struct gpio_in enc, a, b;
@@ -67,20 +106,20 @@ static struct task_wake lcd_wake;
  ****************************************************************/
 
 void
-BLUEPRINT_USART3_IRQHandler(void)
+BLUEPRINT_USART_IRQHandler(void)
 {
-    uint32_t sr = USART3->SR;
+    uint32_t sr = LCD_USART->SR;
     if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
-        uint8_t d = USART3->DR;
+        uint8_t d = LCD_USART->DR;
         if (lcd.rx_len < RX_SIZE)
             lcd.rx[lcd.rx_len++] = d;
     }
-    if (sr & USART_SR_TXE && USART3->CR1 & USART_CR1_TXEIE) {
+    if (sr & USART_SR_TXE && LCD_USART->CR1 & USART_CR1_TXEIE) {
         uint32_t tail = lcd.tail;
         if (tail == lcd.head) {
-            USART3->CR1 = CR1_FLAGS;
+            LCD_USART->CR1 = CR1_FLAGS;
         } else {
-            USART3->DR = lcd.tx[tail & (TX_SIZE - 1)];
+            LCD_USART->DR = lcd.tx[tail & (TX_SIZE - 1)];
             lcd.tail = tail + 1;
         }
     }
@@ -91,13 +130,15 @@ static int
 lcd_queue(const uint8_t *data, uint_fast16_t len)
 {
     uint32_t head = lcd.head, i;
+    if (!lcd.open)
+        return -1;
     if (TX_SIZE - (head - lcd.tail) < len)
         return -1;
     for (i = 0; i < len; i++)
         lcd.tx[(head + i) & (TX_SIZE - 1)] = data[i];
     barrier();
     lcd.head = head + len;
-    USART3->CR1 = CR1_FLAGS | USART_CR1_TXEIE;
+    LCD_USART->CR1 = CR1_FLAGS | USART_CR1_TXEIE;
     return 0;
 }
 
@@ -122,9 +163,28 @@ lcd_report(void)
           , lcd.acked, lcd.dropped, lcd.fallbacks);
 }
 
+static void
+lcd_open(void)
+{
+    if (lcd.open)
+        return;
+    enable_pclock((uint32_t)LCD_USART);
+    uint32_t pclk = get_pclock_frequency((uint32_t)LCD_USART);
+    uint32_t div = DIV_ROUND_CLOSEST(pclk, 115200);
+    LCD_USART->BRR = (((div / 16) << USART_BRR_DIV_Mantissa_Pos)
+                      | ((div % 16) << USART_BRR_DIV_Fraction_Pos));
+    LCD_USART->CR1 = CR1_FLAGS;
+    armcm_enable_irq(BLUEPRINT_USART_IRQHandler, LCD_IRQn, 0);
+    gpio_peripheral(GPIO_RX, GPIO_FUNCTION(7), 1);
+    gpio_peripheral(GPIO_TX, GPIO_FUNCTION(7), 0);
+    lcd.quiet = 0;
+    lcd.open = 1;
+}
+
 void
 command_blueprint_lcd_query(uint32_t *args)
 {
+    lcd_open();
     lcd_report();
     lcd.knob_dirty = 1; // the host needs a starting position for the knob
 }
@@ -137,6 +197,22 @@ DECL_COMMAND_FLAGS(command_blueprint_lcd_query, HF_IN_SHUTDOWN,
  ****************************************************************/
 
 #define TAIL 0xCC, 0x33, 0xC3, 0x3C
+#if CONFIG_BLUEPRINT_LCD_V3SE
+static const uint8_t fallback_screen[] = {        // 240 x 320, other commands
+    TAIL,                                         // end any half-sent command
+    0xAA, 0x5F, 0x30, TAIL,                       // backlight
+    0xAA, 0x40, 0x9E, 0x1E, 0x09, 0x6C, TAIL,     // colours
+    0xAA, 0x52, TAIL,                             // clear to blueprint navy
+    0xAA, 0x59, 0x00, 0x08, 0x00, 0x6E, 0x00, 0xE7, 0x00, 0xC8, TAIL,
+    0xAA, 0x98, 0x00, 0x2A, 0x00, 0x80, 0x00, 0x02, 0x03, 0xFE, 0xC9,
+    0x09, 0x6C,
+    'N','o',' ','c','o','n','n','e','c','t','i','o','n', TAIL,
+    0xAA, 0x98, 0x00, 0x30, 0x00, 0xA2, 0x00, 0x02, 0x02, 0xEF, 0x9F,
+    0x09, 0x6C,
+    'W','a','i','t','i','n','g',' ','f','o','r',' ','t','h','e',' ','P','i',
+    TAIL,
+};
+#else
 static const uint8_t fallback_screen[] = {
     TAIL,                                     // end any half-sent command
     0xAA, 0x30, 0x20, TAIL,                   // backlight, a TJC takes 6 to 40
@@ -150,6 +226,7 @@ static const uint8_t fallback_screen[] = {
     TAIL,
     0xAA, 0x3D, TAIL,
 };
+#endif
 
 
 /****************************************************************
@@ -198,7 +275,7 @@ lcd_poll_event(struct timer *t)
         lcd.knob_dirty = 1;
     }
     // Host supervision
-    if (++lcd.quiet >= QUIET_MS && !lcd.in_fallback) {
+    if (++lcd.quiet >= QUIET_MS && !lcd.in_fallback && lcd.open) {
         lcd.in_fallback = 1;
         lcd.want_fallback = 1;
     }
@@ -288,19 +365,12 @@ lcd_start_timers(void)
 void
 blueprint_lcd_init(void)
 {
-    enable_pclock((uint32_t)USART3);
-    uint32_t pclk = get_pclock_frequency((uint32_t)USART3);
-    uint32_t div = DIV_ROUND_CLOSEST(pclk, 115200);
-    USART3->BRR = (((div / 16) << USART_BRR_DIV_Mantissa_Pos)
-                   | ((div % 16) << USART_BRR_DIV_Fraction_Pos));
-    USART3->CR1 = CR1_FLAGS;
-    armcm_enable_irq(BLUEPRINT_USART3_IRQHandler, USART3_IRQn, 0);
-    gpio_peripheral(GPIO('B', 11), GPIO_FUNCTION(7), 1);
-    gpio_peripheral(GPIO('B', 10), GPIO_FUNCTION(7), 0);
-    lcd.enc = gpio_in_setup(GPIO('B', 14), 1);
-    lcd.a = gpio_in_setup(GPIO('B', 15), 1);
-    lcd.b = gpio_in_setup(GPIO('B', 12), 1);
-    lcd.buzz = gpio_out_setup(GPIO('B', 13), 0);
+    if (!WAIT_FOR_HOST)
+        lcd_open();
+    lcd.enc = gpio_in_setup(GPIO_PRESS, 1);
+    lcd.a = gpio_in_setup(GPIO_KNOB_A, 1);
+    lcd.b = gpio_in_setup(GPIO_KNOB_B, 1);
+    lcd.buzz = gpio_out_setup(GPIO_BUZZER, 0);
     lcd.ab = 3;
     lcd_start_timers();
 }

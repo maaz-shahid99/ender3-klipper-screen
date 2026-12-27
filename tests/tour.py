@@ -26,7 +26,7 @@ class T:
         if len(bad) > n: del bad[n:]; await asyncio.sleep(.5); self.check()   # a picture may have arrived in between
     def check(self):
         """The screen after many small updates must equal a fresh full drawing."""
-        (n, p) = self.a.last; s = __import__('types').SimpleNamespace(name=lambda: n); q = Panel(); out, more = Painter().update(p.copy(), n, 10 ** 9); q.feed(out + d.UPDATE); b = ImageChops.difference(q.shown, self.panel.shown).getbbox()
+        (n, p) = self.a.last; s = __import__('types').SimpleNamespace(name=lambda: n); q = Panel(); out, more = Painter().update(p.copy(), n, 10 ** 9); q.show(out + d.UPDATE); b = ImageChops.difference(q.shown, self.panel.shown).getbbox()
         if b: bad.append((s.name(), b)); q.shown.save(SHOT + '/BAD_%s_want.png' % s.name().replace('?', '')); self.panel.shown.save(SHOT + '/BAD_%s_got.png' % s.name().replace('?', ''))
         for e in self.panel.errors + q.errors: bad.append((s.name(), e))
         self.panel.errors = []; sizes.append((len(out), s.name()))
@@ -39,6 +39,11 @@ class T:
     async def pick(self, tid):
         s = self.a.top; ids = [t[0] for t in s.targets]; await self.turn(ids.index(tid) - ids.index(s.sel)); assert s.sel == tid, (s.sel, tid); await self.press()
     def at(self, c): assert type(self.a.top) is c, type(self.a.top).__name__
+
+
+async def pics(t, a):
+    if not d.has_pictures(): assert 'p' not in [x[0] for x in a.top.targets]; return
+    await t.pick('p'); await t.shot('PicTest'); assert t.panel.pictures == 2 and a.top.sel == 'n'; await t.pick('y'); assert d.pictures and a.conf['pictures']; t.at(S.ScreenSet); await t.pick('p'); await t.press(); assert not d.pictures
 
 
 async def main():
@@ -112,7 +117,7 @@ async def main():
         fk.out('// probe accuracy results: maximum %.6f, minimum %.6f, range %.6f, average %.6f, median 1.65, standard deviation 0.0012' % (max(v), min(v), max(v) - min(v), sum(v) / 10))
     f.hold['PROBE_ACCURACY'] = acc; await t.pick('p'); await t.pick('y'); await t.settle(1); await t.shot('Probe'); f.hold = {}; await t.hold(); await t.hold()
     # system
-    await t.pick('System'); await t.shot('System'); await t.press(); await t.settle(.2); await t.shot('Health'); await t.hold(); await t.pick('m'); await t.shot('Macros'); await t.pick('m test_speed'); await t.shot('RunMacro'); await t.hold(); await t.hold(); await t.pick('s'); await t.press(); await t.turn(-6); await t.shot('Screen'); await t.hold(); assert a.conf['brightness'] == 80; assert t.panel.pictures == 0, 'no JPEG may be sent before the test'; await t.pick('p'); await t.shot('PicTest'); assert t.panel.pictures == 2 and a.top.sel == 'n'; await t.pick('y'); assert d.pictures and a.conf['pictures']; t.at(S.ScreenSet); await t.pick('p'); await t.press(); assert not d.pictures; t.at(S.ScreenSet); await t.pick('s'); await t.shot('SleepSet'); await t.pick('n'); await t.shot('SleepIdle'); await t.turn(1); await t.hold(); await t.hold(); await t.pick('r'); await t.shot('Restart'); await t.hold(); await t.hold(); t.at(S.Menu)
+    await t.pick('System'); await t.shot('System'); await t.press(); await t.settle(.2); await t.shot('Health'); await t.hold(); await t.pick('m'); await t.shot('Macros'); await t.pick('m test_speed'); await t.shot('RunMacro'); await t.hold(); await t.hold(); await t.pick('s'); await t.press(); await t.turn(-6); await t.shot('Screen'); await t.hold(); assert a.conf['brightness'] == 80; assert t.panel.pictures == 0, 'no JPEG may be sent before the test'; await pics(t, a); t.at(S.ScreenSet); await t.pick('s'); await t.shot('SleepSet'); await t.pick('n'); await t.shot('SleepIdle'); await t.turn(1); await t.hold(); await t.hold(); await t.pick('r'); await t.shot('Restart'); await t.hold(); await t.hold(); t.at(S.Menu)
     # about and updates
     keep = a.P.cfg; a.P.cfg = {k: v for k, v in keep.items() if k not in ('screws_tilt_adjust', 'firmware_retraction')}; await t.pick('System'); await t.pick('c'); await t.settle(.3); await t.shot('Setup'); await t.turn(5); await t.press(); await t.shot('Setup_tell'); await t.hold(); await t.hold(); a.P.cfg = keep; await t.pick('i'); await t.settle(.4); await t.shot('About'); assert a.update_text()[0] == 'Up to date'; f.updates = None; await t.pick('c'); await t.settle(.4); assert a.update_text()[0] == 'Updates are off'
     f.updates = {'version': 'v0.9.0', 'remote_version': 'v1.0.0', 'commits_behind': [1, 2, 3]}; await t.pick('c'); await t.settle(.4); await t.shot('About_update'); await t.pick('u'); await t.pick('y'); await t.wait(lambda: any('update/client?name=blueprint' in x for x in L), 6); t.at(S.Restarting); await t.shot('Updating'); f.state = 'ready'; a.k.close(); await t.wait(lambda: a.P.link == 'offline', 3); await t.wait(lambda: a.P.link == 'ready', 5); await t.settle(.4); t.at(S.Menu)

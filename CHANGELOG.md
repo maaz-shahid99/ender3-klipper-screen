@@ -1,4 +1,11 @@
 # Changelog
+## 1.0 (27 December 2026)
+A V2 that already has the relay firmware does not need new firmware.
+- New screens: DWIN, DACAI and the 240 x 320 screen of the Ender 3 V3 SE. Set `screen:` in blueprint.conf.
+- New mainboard firmware for the Ender 3 S1 and V3 SE. `firmware/build.sh` now asks which board.
+- About shows this repository and its QR code. The credit to the original is in the README.
+- The installer warns when printer.cfg uses the pin of the screen's buzzer.
+
 ## TJC 6 (27 December 2026)
 Restart Klipper after this update. The mainboard does not need new firmware.
 - Cancel also stops a macro that only moves or waits, within about two seconds. Before, it went on until its last command. Relative or absolute positioning is put back as it was.
