@@ -31,7 +31,9 @@ Screen commands and pins were learned from [Marlin](https://github.com/MarlinFir
 
 "Not yet tried" means: every page passes the tests on a pretend screen with that screen's commands, and the firmware builds and passes its tests on a pretend board. Stay next to the printer the first times, and please open an issue to say how it went.
 
-**Not possible:** printers with a touch screen (S1 Pro, S1 Plus, V3, V3 KE, V3 Plus) and printers with the older 128 x 64 screen (Ender 3, 3 Pro, 3 Neo, 3 Max).
+**Ender 3 and Ender 3 Pro** (the older 128 x 64 screen): there is a text menu with the same functions. It installs differently and needs no special firmware: **[docs/ENDER3.md](docs/ENDER3.md)**.
+
+**Not possible:** printers with a touch screen (S1 Pro, S1 Plus, V3, V3 KE, V3 Plus).
 
 ## Two warnings
 - **Never flash the screen.** Nothing here needs it, and files for another make of screen can ruin it.

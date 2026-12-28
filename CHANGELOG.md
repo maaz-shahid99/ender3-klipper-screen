@@ -1,4 +1,7 @@
 # Changelog
+## Next
+- Text menu for the original 128 x 64 screen of the Ender 3 and 3 Pro ([docs/ENDER3.md](docs/ENDER3.md)). Not yet tried on a real printer.
+
 ## 1.0.1 (28 December 2026)
 - Ready-made mainboard firmware for every supported board on the Releases page. The firmware itself has not changed.
 
