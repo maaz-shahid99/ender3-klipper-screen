@@ -45,13 +45,14 @@ Screen commands and pins were learned from [Marlin](https://github.com/MarlinFir
 2. Look at the label on the back of the screen and set `screen:` in `~/printer_data/config/blueprint.conf`:
    `tjc` (TJC4827...), `dwin` (DWIN or DMG...), `dacai` (DACAI) or `v3se` (Ender 3 V3 SE).
    If the installer mentioned pin PB13, put a `#` before each line of that section in `printer.cfg`.
-3. Build the mainboard firmware from your own Klipper, with the name from the table above, for example:
+3. Get the mainboard firmware. Either download the file for your board from **[Releases](https://github.com/maaz-shahid99/ender3-klipper-screen/releases/latest)**,
+   or build it from your own Klipper, with the name from the table above, for example:
 
        ~/ender3-klipper-screen/firmware/build.sh v2
 
    If `arm-none-eabi-gcc` is missing: `sudo apt install gcc-arm-none-eabi libnewlib-arm-none-eabi make`.
    All builds use USB serial at 250000 baud. The bootloader is 28 KiB on STM32F103 and 64 KiB on STM32F401.
-4. Copy `firmware/blueprint-lcd-....bin` to an empty FAT32 card under a **name the board has not seen**.
+4. Copy the `.bin` file (your own build is `firmware/blueprint-lcd-....bin`) to an empty FAT32 card under a **name the board has not seen**.
    On an STM32F401 board put it in a folder called `STM32F4_UPDATE`.
    Printer off, card in the **printer's** slot (not the screen's), printer on, wait 30 seconds.
 5. `sudo systemctl restart moonraker klipper blueprint`, then `FIRMWARE_RESTART`.

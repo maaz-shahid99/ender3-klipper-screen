@@ -1,0 +1,36 @@
+# Builds the mainboard firmware for every supported printer and puts it on the Releases page.
+# Runs only when a version tag such as v1.0.1 is pushed.
+name: firmware
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+env:
+  KLIPPER: f0892d82b0f1c1228454f09eb508eddde2250f4b
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
+      - name: Klipper
+        run: git clone -q https://github.com/Klipper3d/klipper ~/klipper && git -C ~/klipper checkout -q "$KLIPPER"
+      - name: Test the relay on a pretend board
+        run: bash tests/firmware.sh
+      - name: Build
+        run: |
+          v=${GITHUB_REF_NAME//./_}; mkdir out
+          for b in v2:ender3-v2 s1:ender3-s1-f103 s1-f401:ender3-s1-f401 v3se:ender3-v3se-f103 v3se-f401:ender3-v3se-f401; do
+            bash firmware/build.sh "${b%%:*}" ~/klipper
+            cp "firmware/blueprint-lcd-${b%%:*}.bin" "out/${b#*:}-$v.bin"
+          done
+          cd out && sha256sum *.bin | tee SHA256SUMS.txt
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${GITHUB_REF_NAME//./_}; sed "s/@V@/$v/g; s/@TAG@/$GITHUB_REF_NAME/g; s/@KLIPPER@/$KLIPPER/g" firmware/RELEASE.md > notes.md
+          gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Ender 3 screen for Klipper $GITHUB_REF_NAME" --notes-file notes.md

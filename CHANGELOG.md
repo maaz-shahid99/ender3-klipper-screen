@@ -1,4 +1,7 @@
 # Changelog
+## 1.0.1 (28 December 2026)
+- Ready-made mainboard firmware for every supported board on the Releases page. The firmware itself has not changed.
+
 ## 1.0 (27 December 2026)
 A V2 that already has the relay firmware does not need new firmware.
 - New screens: DWIN, DACAI and the 240 x 320 screen of the Ender 3 V3 SE. Set `screen:` in blueprint.conf.
