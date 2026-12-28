@@ -2,6 +2,12 @@
 
 Keep using the **original knob screen** of your Ender 3 with Klipper, on its original cable: files with previews, live printing, tuning, levelling, height map, filament, macros and settings.
 
+<p align="center">
+<img src="docs/img/blueprint-building.gif" width="265" alt="A part building up layer by layer on the screen">
+<img src="docs/img/blueprint-interface.gif" width="265" alt="A walk through the menus: files, live tuning, filament, bed levelling, height map">
+<br><sub>GIFs by <a href="https://github.com/iq860">iQ860</a>, from the original <a href="https://github.com/iq860/klipper-blueprint">Blueprint</a> (GPLv3). They show the original version, so some pages look a little different here.</sub>
+</p>
+
 ![Pages on the 272 x 480 screen](docs/img/pages-272x480.png)
 
 ## Credits
