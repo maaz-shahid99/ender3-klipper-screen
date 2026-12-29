@@ -1,5 +1,6 @@
 # Changelog
-## Next
+## 1.1 (29 December 2026)
+An Ender 3 V2 or other Creality board that already has the relay firmware does not need new firmware.
 - Text menu for the original 128 x 64 screen of the Ender 3 and 3 Pro ([docs/ENDER3.md](docs/ENDER3.md)). Not yet tried on a real printer.
 - BTT SKR Mini E3 V3.0 with an Ender 3 V2 screen on a rewired cable ([docs/SKR_MINI_E3_V3.md](docs/SKR_MINI_E3_V3.md)). Not yet tried on a real board.
 

@@ -51,11 +51,11 @@ KlipperScreen needs none of them. `[display_status]` can stay.
 ## 3. Install
 Follow steps 1 and 2 of the [README](../README.md#install-never-during-a-print) and set `screen:` to the make on the screen's label. Then:
 
-1. Build the firmware on the computer that runs Klipper:
+1. Download `btt-skr-mini-e3-v3-....bin` from [Releases](https://github.com/maaz-shahid99/ender3-klipper-screen/releases/latest), or build it on the computer that runs Klipper:
 
        ~/ender3-klipper-screen/firmware/build.sh skr-mini-e3-v3
 
-2. Copy `firmware/blueprint-lcd-skr-mini-e3-v3.bin` to a FAT32 card and name it exactly **`firmware.bin`**.
+2. Copy that one file (your own build is `firmware/blueprint-lcd-skr-mini-e3-v3.bin`) to a FAT32 card and name it exactly **`firmware.bin`**.
 3. Board off, card in the **board's** slot, board on, wait 30 seconds. The file is then called `FIRMWARE.CUR`.
 4. `sudo systemctl restart moonraker klipper blueprint`, then `FIRMWARE_RESTART`.
 
