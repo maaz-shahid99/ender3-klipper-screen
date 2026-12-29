@@ -10,12 +10,22 @@
 #define DECL_TASK(a)
 #define DECL_INIT(a)
 #define DECL_SHUTDOWN(a)
-typedef struct{volatile uint32_t SR,DR,BRR,CR1;}U; static U port2, port3;
+#if CONFIG_MACH_STM32G0
+typedef struct{volatile uint32_t ISR,RDR,TDR,BRR,CR1,CR3;}U;
+#define STAT ISR
+#define OUT TDR
+#define PCLK 64000000
+#else
+typedef struct{volatile uint32_t SR,DR,BRR,CR1;}U;
+#define STAT SR
+#define OUT DR
+#define PCLK 36000000
+#endif
+static U port1, port2, port3;
+#define USART1 (&port1)
 #define USART2 (&port2)
 #define USART3 (&port3)
-enum{USART_CR1_UE=1,USART_CR1_RE=2,USART_CR1_TE=4,USART_CR1_RXNEIE=8,USART_CR1_TXEIE=16,USART_SR_RXNE=1,USART_SR_ORE=2,USART_SR_TXE=4,USART3_IRQn=0,USART2_IRQn=0};
-#define USART_BRR_DIV_Mantissa_Pos 4
-#define USART_BRR_DIV_Fraction_Pos 0
+enum{USART_CR1_UE=1,USART_CR1_RE=2,USART_CR1_TE=4,USART_CR1_RXNEIE=8,USART_CR1_TXEIE=16,USART_SR_RXNE=1,USART_SR_ORE=2,USART_SR_TXE=4,USART3_IRQn=0,USART2_IRQn=0,USART1_IRQn=0,USART_ISR_RXNE_RXFNE=32,USART_ISR_TXE_TXFNF=128,USART_CR1_RXNEIE_RXFNEIE=32,USART_CR1_TXEIE_TXFNFIE=128,USART_CR3_OVRDIS=4096};
 #define DIV_ROUND_CLOSEST(a,b) (((a)+(b)/2)/(b))
 #define GPIO(p,n) (((p)-'A')*16+(n))
 #define GPIO_FUNCTION(x) (x)
@@ -23,7 +33,7 @@ struct gpio_in{int p;};struct gpio_out{int p;};static uint8_t pin[64];
 struct gpio_in gpio_in_setup(int p,int u){pin[p]=1;return (struct gpio_in){p};}
 struct gpio_out gpio_out_setup(int p,int v){return (struct gpio_out){p};}
 int gpio_in_read(struct gpio_in g){return pin[g.p];} static int buzz_edges; void gpio_out_write(struct gpio_out g,int v){buzz_edges+=v;}
-static int wired; void gpio_peripheral(int a,int b,int c){wired++;} void enable_pclock(uint32_t x){} uint32_t get_pclock_frequency(uint32_t x){return 36000000;}
+static int wired; void gpio_peripheral(int a,int b,int c){wired++;} void enable_pclock(uint32_t x){} uint32_t get_pclock_frequency(uint32_t x){return PCLK;}
 #define armcm_enable_irq(a,b,c)
 #define barrier()
 #define irq_disable()
@@ -39,7 +49,7 @@ void sendf(const char*f,...){va_list a;va_start(a,f);if(strstr(f,"_state")){st_s
 #define u3 (*LCD_USART)
 static double acc;
 static void step_us(int us){for(int k=0;k<us;k+=5){now+=5;for(int i=0;i<4;i++)if(T[i]&&(int32_t)(now-T[i]->waketime)>=0){if(T[i]->func(T[i])==SF_DONE)T[i]=0;}
- acc+=5*11520/1e6; if(acc>=1){acc-=1;if(u3.CR1&USART_CR1_TXEIE){u3.SR=USART_SR_TXE;uint32_t t=lcd.tail;BLUEPRINT_USART_IRQHandler();if(lcd.tail!=t)out[outn++]=u3.DR;u3.SR=0;}}
+ acc+=5*11520/1e6; if(acc>=1){acc-=1;if(u3.CR1&LCD_TX_IRQ){u3.STAT=LCD_CAN_WRITE;uint32_t t=lcd.tail;BLUEPRINT_USART_IRQHandler();if(lcd.tail!=t)out[outn++]=u3.OUT;u3.STAT=0;}}
  if(k%200==0)blueprint_lcd_task();}}
 static void turn(int d){int A=GPIO_KNOB_A,B=GPIO_KNOB_B;int f=d>0?A:B,s=d>0?B:A;
  pin[f]=0;step_us(1000);pin[f]=1;step_us(1000);pin[f]=0;step_us(3000);pin[s]=0;step_us(3000);pin[f]=1;step_us(3000);pin[s]=1;step_us(3000);}
@@ -50,7 +60,7 @@ int main(void){
  if(WAIT_FOR_HOST){uint8_t x[4]={0};send(x,4);step_us(20000000);blueprint_lcd_shutdown();memset(T,0,sizeof T);lcd_start_timers();step_us(1000000);
   assert(!wired&&!LCD_USART->CR1&&!outn&&!st_fb);lcd.dropped=0;puts("port stays off until asked");}
  else assert(wired==2);
- command_blueprint_lcd_query(0);assert(wired==2&&LCD_USART->CR1);command_blueprint_lcd_query(0);assert(wired==2);step_us(20000);assert(!outn);uint32_t t0=now;
+ command_blueprint_lcd_query(0);assert(wired==2&&LCD_USART->CR1);{double baud=(double)PCLK/u3.BRR;assert(baud>114600&&baud<115800);}command_blueprint_lcd_query(0);assert(wired==2);step_us(20000);assert(!outn);uint32_t t0=now;
  // stream with a credit window: nothing lost, order kept
  static uint8_t src[60000];for(int i=0;i<60000;i++)src[i]=i*7+(i>>8);
  int s=0;while(s<60000){step_us(1000);while(s<60000&&s-(int)st_sent+48<=1000){int n=60000-s<48?60000-s:48;send(src+s,n);s+=n;}}

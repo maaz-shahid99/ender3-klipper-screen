@@ -23,7 +23,7 @@ jobs:
       - name: Build
         run: |
           v=${GITHUB_REF_NAME//./_}; mkdir out
-          for b in v2:ender3-v2 s1:ender3-s1-f103 s1-f401:ender3-s1-f401 v3se:ender3-v3se-f103 v3se-f401:ender3-v3se-f401; do
+          for b in v2:ender3-v2 s1:ender3-s1-f103 s1-f401:ender3-s1-f401 v3se:ender3-v3se-f103 v3se-f401:ender3-v3se-f401 skr-mini-e3-v3:btt-skr-mini-e3-v3; do
             bash firmware/build.sh "${b%%:*}" ~/klipper
             cp "firmware/blueprint-lcd-${b%%:*}.bin" "out/${b#*:}-$v.bin"
           done

@@ -12,7 +12,7 @@ DEFAULTS = dict(name='Ender 3', author='', screen=os.environ.get('BLUEPRINT_SCRE
                 knob_reversed=False, clicks=True, load_temp=200, load_mm=450, level_bed=60, screw_ok=3, presets='PLA 210 60, PETG 235 75', macros_hide='start_print end_print pause resume cancel_print set_pause_next_layer set_pause_at_layer set_print_stats_info prime_line')
 
 
-CHIPS = ('stm32f103xe', 'stm32f401xc')
+CHIPS = ('stm32f103xe', 'stm32f401xc', 'stm32g0b1xx')
 LIMITS = dict(brightness=(10, 100), sleep_brightness=(5, 100), sleep_print=(0, 1440), sleep_dry=(0, 1440), sleep_idle=(0, 1440), sleep_off=(0, 1440), load_temp=(170, 300), load_mm=(80, 3000), level_bed=(0, 120), screw_ok=(1, 60))
 
 
@@ -684,7 +684,7 @@ def check(conf):
     P = Printer(conf); P.cfg = st['configfile'].get('settings', {}); mcu = (st.get('mcu', {}).get('mcu_constants') or {}).get('MCU', '?')
     try: ver = get('/machine/update/status')['version_info'].get('blueprint', {})
     except (OSError, KeyError, ValueError): ver = None
-    rows = [('Mainboard chip', 'ok' if mcu in CHIPS else 'needed', 'This board has a %s. The relay firmware is made for the STM32F103 and STM32F401.' % mcu), ('Screen relay', 'ok' if 'blueprint_lcd' in P.cfg else 'needed', 'Add [blueprint_lcd] to printer.cfg. install.sh does it for you.')] + P.setup(ver)
+    rows = [('Mainboard chip', 'ok' if mcu in CHIPS else 'needed', 'This board has a %s. The relay firmware is made for the STM32F103, STM32F401 and STM32G0B1.' % mcu), ('Screen relay', 'ok' if 'blueprint_lcd' in P.cfg else 'needed', 'Add [blueprint_lcd] to printer.cfg. install.sh does it for you.')] + P.setup(ver)
     for n, s, how in rows: print('  %-22s %s' % (n, {'ok': 'on', 'needed': 'NEEDED.  ', 'optional': 'not set up.  '}[s] + ('' if s == 'ok' else how)))
     bad = [n for n, s, _ in rows if s == 'needed']; print('\n' + ('Still needed: ' + ', '.join(bad) + '.' if bad else 'The basics are in place. Whatever is not set up is left out on the screen.')); return 1 if bad else 0
 

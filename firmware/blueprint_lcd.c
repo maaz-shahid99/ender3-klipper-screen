@@ -4,6 +4,7 @@
 // default    PB10 PB11 (USART3)    PB14   PB15 PB12   PB13    4.2.2, 4.2.7
 // S1         PA2  PA3  (USART2)    PB14   PB15 PB12   PB13    CR-FDM24S1_301
 // V3SE       PA2  PA3  (USART2)    PB1    PA11 PA12   PB0     CR4NS200320C13/C14
+// SKR3       PA9  PA10 (USART1)    PB5    PD6  PB8    PA15    BTT SKR Mini E3 V3.0
 //
 // The host sends opaque screen bytes; this file never parses them. Every byte
 // is accounted for (sent/dropped counters), so the host can keep a window and
@@ -31,6 +32,9 @@
 #elif CONFIG_BLUEPRINT_LCD_V3SE
   DECL_CONSTANT_STR("RESERVE_PINS_blueprint_lcd",
                     "PA2,PA3,PA11,PA12,PB0,PB1");
+#elif CONFIG_BLUEPRINT_LCD_SKR3
+  DECL_CONSTANT_STR("RESERVE_PINS_blueprint_lcd",
+                    "PA9,PA10,PA15,PB5,PB8,PD6");
 #else
   DECL_CONSTANT_STR("RESERVE_PINS_blueprint_lcd",
                     "PB10,PB11,PB12,PB13,PB14,PB15");
@@ -46,6 +50,15 @@
   #define LCD_IRQn USART2_IRQn
   #define GPIO_TX GPIO('A', 2)
   #define GPIO_RX GPIO('A', 3)
+#elif CONFIG_BLUEPRINT_LCD_SKR3
+  // With the old 128 x 64 screen still plugged in, PA9 is a contact of its knob
+  // that closes to ground. So here too the port stays off until Klipper has
+  // accepted a printer.cfg that no longer uses these pins.
+  #define WAIT_FOR_HOST 1
+  #define LCD_USART USART1
+  #define LCD_IRQn USART1_IRQn
+  #define GPIO_TX GPIO('A', 9)
+  #define GPIO_RX GPIO('A', 10)
 #else
   #define WAIT_FOR_HOST 0
   #define LCD_USART USART3
@@ -58,6 +71,11 @@
   #define GPIO_KNOB_A GPIO('A', 11)
   #define GPIO_KNOB_B GPIO('A', 12)
   #define GPIO_BUZZER GPIO('B', 0)
+#elif CONFIG_BLUEPRINT_LCD_SKR3
+  #define GPIO_PRESS GPIO('B', 5)
+  #define GPIO_KNOB_A GPIO('D', 6)
+  #define GPIO_KNOB_B GPIO('B', 8)
+  #define GPIO_BUZZER GPIO('A', 15)
 #else
   #define GPIO_PRESS GPIO('B', 14)
   #define GPIO_KNOB_A GPIO('B', 15)
@@ -66,13 +84,34 @@
 #endif
 DECL_CONSTANT("BLUEPRINT_LCD_VERSION", 1);
 
+// The STM32G0 has a newer kind of serial port, with other register names
+#if CONFIG_MACH_STM32G0
+  #define LCD_STATUS LCD_USART->ISR
+  #define LCD_READ LCD_USART->RDR
+  #define LCD_WRITE LCD_USART->TDR
+  #define LCD_GOT_BYTE USART_ISR_RXNE_RXFNE
+  #define LCD_CAN_WRITE USART_ISR_TXE_TXFNF
+  #define LCD_RX_IRQ USART_CR1_RXNEIE_RXFNEIE
+  #define LCD_TX_IRQ USART_CR1_TXEIE_TXFNFIE
+  #define LCD_PIN_FUNCTION GPIO_FUNCTION(1)
+#else
+  #define LCD_STATUS LCD_USART->SR
+  #define LCD_READ LCD_USART->DR
+  #define LCD_WRITE LCD_USART->DR
+  #define LCD_GOT_BYTE (USART_SR_RXNE | USART_SR_ORE)
+  #define LCD_CAN_WRITE USART_SR_TXE
+  #define LCD_RX_IRQ USART_CR1_RXNEIE
+  #define LCD_TX_IRQ USART_CR1_TXEIE
+  #define LCD_PIN_FUNCTION GPIO_FUNCTION(7)
+#endif
+
 #define TX_SIZE 1024 // power of two
 #define RX_SIZE 32
 #define QUIET_MS 9000
 DECL_CONSTANT("BLUEPRINT_LCD_BUFFER", TX_SIZE);
 
 #define CR1_FLAGS (USART_CR1_UE | USART_CR1_RE | USART_CR1_TE   \
-                   | USART_CR1_RXNEIE)
+                   | LCD_RX_IRQ)
 
 static struct {
     uint8_t tx[TX_SIZE], rx[RX_SIZE];
@@ -108,18 +147,18 @@ static struct task_wake lcd_wake;
 void
 BLUEPRINT_USART_IRQHandler(void)
 {
-    uint32_t sr = LCD_USART->SR;
-    if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
-        uint8_t d = LCD_USART->DR;
+    uint32_t sr = LCD_STATUS;
+    if (sr & LCD_GOT_BYTE) {
+        uint8_t d = LCD_READ;
         if (lcd.rx_len < RX_SIZE)
             lcd.rx[lcd.rx_len++] = d;
     }
-    if (sr & USART_SR_TXE && LCD_USART->CR1 & USART_CR1_TXEIE) {
+    if (sr & LCD_CAN_WRITE && LCD_USART->CR1 & LCD_TX_IRQ) {
         uint32_t tail = lcd.tail;
         if (tail == lcd.head) {
             LCD_USART->CR1 = CR1_FLAGS;
         } else {
-            LCD_USART->DR = lcd.tx[tail & (TX_SIZE - 1)];
+            LCD_WRITE = lcd.tx[tail & (TX_SIZE - 1)];
             lcd.tail = tail + 1;
         }
     }
@@ -138,7 +177,7 @@ lcd_queue(const uint8_t *data, uint_fast16_t len)
         lcd.tx[(head + i) & (TX_SIZE - 1)] = data[i];
     barrier();
     lcd.head = head + len;
-    LCD_USART->CR1 = CR1_FLAGS | USART_CR1_TXEIE;
+    LCD_USART->CR1 = CR1_FLAGS | LCD_TX_IRQ;
     return 0;
 }
 
@@ -171,12 +210,14 @@ lcd_open(void)
     enable_pclock((uint32_t)LCD_USART);
     uint32_t pclk = get_pclock_frequency((uint32_t)LCD_USART);
     uint32_t div = DIV_ROUND_CLOSEST(pclk, 115200);
-    LCD_USART->BRR = (((div / 16) << USART_BRR_DIV_Mantissa_Pos)
-                      | ((div % 16) << USART_BRR_DIV_Fraction_Pos));
+    LCD_USART->BRR = div; // whole part and sixteenths are already in place
+#if CONFIG_MACH_STM32G0
+    LCD_USART->CR3 = USART_CR3_OVRDIS; // a missed byte must not block the port
+#endif
     LCD_USART->CR1 = CR1_FLAGS;
     armcm_enable_irq(BLUEPRINT_USART_IRQHandler, LCD_IRQn, 0);
-    gpio_peripheral(GPIO_RX, GPIO_FUNCTION(7), 1);
-    gpio_peripheral(GPIO_TX, GPIO_FUNCTION(7), 0);
+    gpio_peripheral(GPIO_RX, LCD_PIN_FUNCTION, 1);
+    gpio_peripheral(GPIO_TX, LCD_PIN_FUNCTION, 0);
     lcd.quiet = 0;
     lcd.open = 1;
 }

@@ -15,8 +15,8 @@ P
 )"
 [ -n "$state" ] || [ -n "$force" ] || stop "Can't reach the printer to check that nothing is printing. Start Klipper and try again, or add --force."
 case "$state" in printing|paused) stop "A print is running. Run this again when it has finished.";; esac
-if [ -n "$mcu" ] && [ "$mcu" != "?" ] && [ "$mcu" != "stm32f103xe" ] && [ "$mcu" != "stm32f401xc" ] && [ -z "$force" ]; then
-    stop "This printer's mainboard uses a $mcu. This works with Creality boards that have an STM32F103 (or GD32F303) or an STM32F401. Nothing was changed."
+if [ -n "$mcu" ] && [ "$mcu" != "?" ] && [ "$mcu" != "stm32f103xe" ] && [ "$mcu" != "stm32f401xc" ] && [ "$mcu" != "stm32g0b1xx" ] && [ -z "$force" ]; then
+    stop "This printer's mainboard uses a $mcu. This works with Creality boards that have an STM32F103 (or GD32F303) or an STM32F401, and with the BTT SKR Mini E3 V3.0 (STM32G0B1). Nothing was changed."
 fi
 echo "1/6 Python and compiler"
 command -v cc >/dev/null || sudo apt-get install -y -q --no-upgrade gcc libc6-dev >/dev/null
@@ -60,6 +60,14 @@ echo "What your printer offers the screen:"; (cd "$dir" && "$py" -m blueprint -c
 if grep -qE '^[^#]*pin *[:=] *[!^~]*PB13' "$conf/printer.cfg"; then
     echo "Note: printer.cfg uses pin PB13, usually as [output_pin beeper]. On a V2, V2 Neo or S1 that is the screen's buzzer"
     echo "      and the relay needs it: put a # before each line of that section, or Klipper will not start with the new firmware."; echo
+fi
+if [ "$mcu" = "stm32g0b1xx" ]; then
+    echo "SKR Mini E3 V3.0: the screen needs a rewired cable. Do NOT plug in its own cable. First read $dir/docs/SKR_MINI_E3_V3.md"
+    if grep -qE '^\[(display|output_pin beeper)\]' "$conf/printer.cfg"; then
+        echo "Note: printer.cfg still has a [display] or [output_pin beeper] section. Put a # before each of its lines, or Klipper"
+        echo "      will not start with the new firmware. KlipperScreen does not use them."
+    fi
+    echo
 fi
 echo "Which screen do you have? Set it in $conf/blueprint.conf (now: $(sed -n 's/^screen *[:=] *//p' "$conf/blueprint.conf" | grep . || echo tjc)). README, step 2."
 echo "Next: flash the mainboard (README, step 3). Do NOT flash the screen."

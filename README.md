@@ -28,6 +28,7 @@ Screen commands and pins were learned from [Marlin](https://github.com/MarlinFir
 | Ender 3 S1 (not Pro or Plus), STM32F401 | see the label | `s1-f401` | Not yet tried on a real one |
 | Ender 3 V3 SE, board CR4NS200320C13 | `v3se` | `v3se` | Not yet tried on a real one |
 | Ender 3 V3 SE, board CR4NS200320C14 | `v3se` | `v3se-f401` | Not yet tried on a real one |
+| Any printer with a BTT SKR Mini E3 V3.0 and an Ender 3 V2 screen | see the label | `skr-mini-e3-v3` | Not yet tried on a real one. **Needs a rewired cable: [docs/SKR_MINI_E3_V3.md](docs/SKR_MINI_E3_V3.md)** |
 
 "Not yet tried" means: every page passes the tests on a pretend screen with that screen's commands, and the firmware builds and passes its tests on a pretend board. Stay next to the printer the first times, and please open an issue to say how it went.
 
@@ -59,9 +60,9 @@ Screen commands and pins were learned from [Marlin](https://github.com/MarlinFir
        ~/ender3-klipper-screen/firmware/build.sh v2
 
    If `arm-none-eabi-gcc` is missing: `sudo apt install gcc-arm-none-eabi libnewlib-arm-none-eabi make`.
-   All builds use USB serial at 250000 baud. The bootloader is 28 KiB on STM32F103 and 64 KiB on STM32F401.
+   The builds for Creality boards use USB serial at 250000 baud. The bootloader is 28 KiB on STM32F103 and 64 KiB on STM32F401.
 4. Copy the `.bin` file (your own build is `firmware/blueprint-lcd-....bin`) to an empty FAT32 card under a **name the board has not seen**.
-   On an STM32F401 board put it in a folder called `STM32F4_UPDATE`.
+   On an STM32F401 board put it in a folder called `STM32F4_UPDATE`. On the SKR Mini E3 V3.0 the name must be `firmware.bin`.
    Printer off, card in the **printer's** slot (not the screen's), printer on, wait 30 seconds.
 5. `sudo systemctl restart moonraker klipper blueprint`, then `FIRMWARE_RESTART`.
 

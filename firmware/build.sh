@@ -16,7 +16,7 @@ python3 - <<'P'
 p='src/stm32/Kconfig';s=open(p).read().rstrip();i=s.rindex('endif')
 open(p,'w').write(s[:i]+'''config BLUEPRINT_LCD
     bool "Creality Ender 3 screen relay on the LCD connector" if LOW_LEVEL_OPTIONS
-    depends on (MACH_STM32F103 || MACH_STM32F401) && STM32_SERIAL_USART1
+    depends on ((MACH_STM32F103 || MACH_STM32F401) && STM32_SERIAL_USART1) || (MACH_STM32G0B1 && USBSERIAL)
     default n
 choice
     prompt "Which printer the screen belongs to"
@@ -24,9 +24,11 @@ choice
     config BLUEPRINT_LCD_V2
         bool "Ender 3 V2, V2 Neo, 3 Max Neo (4.2.2, 4.2.7)" if MACH_STM32F103
     config BLUEPRINT_LCD_S1
-        bool "Ender 3 S1"
+        bool "Ender 3 S1" if !MACH_STM32G0B1
     config BLUEPRINT_LCD_V3SE
-        bool "Ender 3 V3 SE"
+        bool "Ender 3 V3 SE" if !MACH_STM32G0B1
+    config BLUEPRINT_LCD_SKR3
+        bool "Ender 3 V2 screen on a BTT SKR Mini E3 V3.0" if MACH_STM32G0B1
 endchoice
 
 endif

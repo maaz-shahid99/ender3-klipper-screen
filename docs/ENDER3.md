@@ -12,7 +12,7 @@ On the computer that runs Klipper:
     ~/ender3-klipper-screen/install/ender3.sh 422
     sudo systemctl restart klipper
 
-Use `422` for the 32-bit Creality boards 4.2.2 and 4.2.7, and `melzi` for the 8-bit boards 1.1.x. The name is printed on the board. For any other board, first add the `[display]` section from Klipper's example for that board to `printer.cfg`, then run `ender3.sh` without a name.
+Use `422` for the 32-bit Creality boards 4.2.2 and 4.2.7, and `melzi` for the 8-bit boards 1.1.x. The name is printed on the board. For any other board, first add the `[display]` section from Klipper's example for that board to `printer.cfg`, then run `ender3.sh` without a name. That is also the way for a BTT SKR Mini E3 V3.0, where this screen fits with its own cable.
 
 It makes a copy of `printer.cfg` first. To take it out: `install/ender3.sh remove`.
 

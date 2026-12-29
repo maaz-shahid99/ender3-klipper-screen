@@ -1,6 +1,7 @@
 # Changelog
 ## Next
 - Text menu for the original 128 x 64 screen of the Ender 3 and 3 Pro ([docs/ENDER3.md](docs/ENDER3.md)). Not yet tried on a real printer.
+- BTT SKR Mini E3 V3.0 with an Ender 3 V2 screen on a rewired cable ([docs/SKR_MINI_E3_V3.md](docs/SKR_MINI_E3_V3.md)). Not yet tried on a real board.
 
 ## 1.0.1 (28 December 2026)
 - Ready-made mainboard firmware for every supported board on the Releases page. The firmware itself has not changed.
