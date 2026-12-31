@@ -42,6 +42,9 @@ class T:
 
 
 async def pics(t, a):
+    if d.small: assert 'm' not in [x[0] for x in a.top.targets]
+    else:
+        was = a.conf['theme']; await t.pick('m'); assert a.conf['theme'] != was and a.saved['theme'] == a.conf['theme']; await t.settle(); await t.press(); assert a.conf['theme'] == was; await t.settle()
     if not d.has_pictures(): assert 'p' not in [x[0] for x in a.top.targets]; return
     await t.pick('p'); await t.shot('PicTest'); assert t.panel.pictures == 2 and a.top.sel == 'n'; await t.pick('y'); assert d.pictures and a.conf['pictures']; t.at(S.ScreenSet); await t.pick('p'); await t.press(); assert not d.pictures
 

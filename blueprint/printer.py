@@ -48,11 +48,21 @@ def blueprint_photo(png, w, h, gx, gy):
     out = paper(w, h, gx, gy); out.paste(col, (ox, oy), a); p = Pic(w, h); p.put(0, out); return p
 
 
+def outline(front, w, h, most=30):
+    """The front of a part as a few flat boxes, at most w x h large: (width, height, [(x0, y0, x1, y1)]).
+    Steps get coarser until few enough boxes are left, because every box costs 17 bytes on the cable."""
+    k = min(w / front.width, h / front.height); w, h = front.width * k, max(6, front.height * k)
+    for step in (2, 3, 4, 5, 6, 8, 10, 12, 16):
+        a, b = max(1, int(w / step)), max(1, int(h / step)); v = front.resize((a, b), Image.BOX).tobytes(); q = d.boxes([[c > 90 for c in v[y * a:y * a + a]] for y in range(b)])
+        if len(q) <= most: break
+    return a * step, b * step, [(x0 * step, y0 * step, x1 * step + step - 1, y1 * step + step - 1) for x0, y0, x1, y1 in q[:most]]
+
+
 class PartWorker:
     """Draws the printed part in its own low-priority thread."""
     def __init__(self, wake): self.wake = wake; self.lock = threading.Lock(); self.clear()
 
-    def clear(self): self.path = None; self.part = None; self.pic = None; self.state = 'none'; self.layer = 0; self.layers = 0; self.z = 0; self.height = 0; self.shape = None; self.head = None; self.frac = 0; self.last = -1
+    def clear(self): self.front = None; self.path = None; self.part = None; self.pic = None; self.state = 'none'; self.layer = 0; self.layers = 0; self.z = 0; self.height = 0; self.shape = None; self.head = None; self.frac = 0; self.last = -1
 
     def start(self, path):
         self.clear(); self.path = path; self.state = 'drawing'; threading.Thread(target=self._load, args=(path,), daemon=True).start()
@@ -68,7 +78,7 @@ class PartWorker:
             self._nice(); p = Part(path)
             with self.lock:
                 if self.path != path: return
-                self.shape = p.shape; self.layers, self.height = p.layers, p.height; self.wake()
+                self.front = p.front(); self.shape = p.shape; self.layers, self.height = p.layers, p.height; self.wake()
                 if self.shape == 'flat': self.box = (14, 44, 244, 213)
                 else:
                     self.box = (12, 20, 148, 300) if self.shape == 'tall' else (14, 26, 226, 222); p.best_view(d.px(self.box[2]), d.py(self.box[3])); self._marks(p)

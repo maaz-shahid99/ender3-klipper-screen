@@ -1,17 +1,20 @@
 """The knob screen of an Ender 3 V2, V2 Neo, S1 or V3 SE as a Klipper interface."""
-import argparse, asyncio, base64, configparser, glob, json, zlib, logging, os, re, sys, tempfile, time
+import argparse, asyncio, base64, configparser, glob, json, zlib, logging, os, re, sys, tempfile, threading, time
 from . import dwin as d, screens as S
+from .minimal import MINIMAL
 from .net import Closed, Klipper, Moonraker, Refused, quote
 from .page import Page, Painter
 from .printer import WATCH, PartWorker, Printer, blueprint_photo
+from .theme import ORIGINAL
 
 log = logging.getLogger('blueprint')
 HOLD = .6
 CALM = .7   # seconds after a page changed by itself in which a press is not meant for it
-DEFAULTS = dict(name='Ender 3', author='', screen=os.environ.get('BLUEPRINT_SCREEN', 'tjc'), klipper='~/printer_data/comms/klippy.sock', moonraker='http://127.0.0.1:7125', brightness=80, sleep_brightness=35, sleep_print=10, sleep_dry=2, sleep_idle=10, sleep_off=20, sleep_dark=False, pictures=False,
+DEFAULTS = dict(name='Ender 3', author='', screen=os.environ.get('BLUEPRINT_SCREEN', 'tjc'), klipper='~/printer_data/comms/klippy.sock', moonraker='http://127.0.0.1:7125', brightness=80, sleep_brightness=35, sleep_print=10, sleep_dry=2, sleep_idle=10, sleep_off=20, sleep_dark=False, pictures=False, theme=os.environ.get('BLUEPRINT_THEME') or 'original',
                 knob_reversed=False, clicks=True, load_temp=200, load_mm=450, level_bed=60, screw_ok=3, presets='PLA 210 60, PETG 235 75', macros_hide='start_print end_print pause resume cancel_print set_pause_next_layer set_pause_at_layer set_print_stats_info prime_line')
 
 
+THEMES = {t.name: t for t in (ORIGINAL, MINIMAL)}
 CHIPS = ('stm32f103xe', 'stm32f401xc', 'stm32g0b1xx')
 LIMITS = dict(brightness=(10, 100), sleep_brightness=(5, 100), sleep_print=(0, 1440), sleep_dry=(0, 1440), sleep_idle=(0, 1440), sleep_off=(0, 1440), load_temp=(170, 300), load_mm=(80, 3000), level_bed=(0, 120), screw_ok=(1, 60))
 
@@ -35,6 +38,8 @@ def settings(path):
         else: log.warning('preset %r is not valid: it needs a name, a nozzle and a bed temperature', x.strip())
     c['screen'] = c['screen'].strip().lower()
     if c['screen'] not in d.SCREENS: log.warning('screen %r is not known, so tjc is used. It can be: %s', c['screen'], ', '.join(d.SCREENS)); c['screen'] = 'tjc'
+    c['theme'] = c['theme'].strip().lower()
+    if c['theme'] not in THEMES: log.warning('theme %r is not known, so original is used. It can be: %s', c['theme'], ', '.join(THEMES)); c['theme'] = 'original'
     c['presets'] = good; c['macros_hide'] = c['macros_hide'].lower(); return c
 
 
@@ -48,7 +53,7 @@ class App:
             except (ValueError, OSError): pass
         d.use(conf['screen']); d.pictures = bool(conf['pictures']) and d.has_pictures()
         self.P = Printer(conf); self.painter = Painter(); self.stack = [S.Loading(self)]; self.k = None; self.web = Moonraker(conf['moonraker']); self.address = ''
-        self.dirty = asyncio.Event(); self.soon = asyncio.Event(); self.idle = True; self.relay = panel is not None; self.lines_to = None; self.pending = {}; self.value = 0; self.nudge = 0; self.photos = {}; self.asked = set(); self.hist = {}
+        self.dirty = asyncio.Event(); self.soon = asyncio.Event(); self.idle = True; self.relay = panel is not None; self.lines_to = None; self.pending = {}; self.value = 0; self.nudge = 0; self.photos = {}; self.fronts = {}; self.fronting = False; self.asked = set(); self.hist = {}
         self.part = PartWorker(self.touch_threadsafe); self.busy = 0; self.last_input = time.time(); self.down_at = None; self.held = False; self.was = {}; self.sleeping = False; self.temps = {}; self.last_turn = 0; self.tasks = set(); self.light = None; self.sent = 0; self.last_send = 0; self.jogging = False; self.jog_to = {}; self.jogged = {}; self.job_busy = None; self.z_want = None; self.z_ok = 0; self.z_n = 0; self.is_down = False; self.down_on = None; self.mine = None; self.page_seen = None; self.page_at = 0; self.own = True; self.held_value = 0; self.marks = {}; self.waiting = False; self.hurt = False; self.cancelling = False; self.before = None; self.auto = False
         self.line = []; self.piece = 0; self.size = 0; self.heard = b''; self.answers = False; self.silent = 0; self.again = False; self.deaf = 0
         self.busy_since = 0; self.address = ''; self.asked_updates = 0
@@ -279,7 +284,7 @@ class App:
     def save_nudge(self): self.nudge = 0; self.save('Z_OFFSET_APPLY_PROBE\n' if self.P.has_probe else 'Z_OFFSET_APPLY_ENDSTOP\n')
 
     def set(self, k, v):
-        self.conf[k] = v; self.saved.update({x: self.conf[x] for x in ('brightness', 'sleep_brightness', 'sleep_print', 'sleep_dry', 'sleep_idle', 'sleep_dark', 'knob_reversed', 'clicks', 'pictures')}); self.remember()
+        self.conf[k] = v; self.saved.update({x: self.conf[x] for x in ('brightness', 'sleep_brightness', 'sleep_print', 'sleep_dry', 'sleep_idle', 'sleep_dark', 'knob_reversed', 'clicks', 'pictures', 'theme')}); self.remember()
     def remember(self):
         if self.state_file:
             try:
@@ -288,6 +293,7 @@ class App:
             except OSError as e: log.warning('settings not saved: %s', e)
         self.touch()
 
+    def set_theme(self, name): self.set('theme', name); self.repaint()
     def set_pictures(self, on):
         """Real pictures or boxes. Everything drawn so far was made for the other kind."""
         self.set('pictures', bool(on)); d.pictures = bool(on) and d.has_pictures(); self.photos.clear(); self.asked = {x for x in self.asked if not isinstance(x, tuple)}
@@ -347,6 +353,23 @@ class App:
             self.spawn(get())
         return None
 
+    def front(self, path, load=True):
+        """The part in this file seen from the front, or None while it is being worked out."""
+        w = self.part
+        if w.front and (getattr(w, 'name', None) or ('',))[0] == path: return w.front
+        if path in self.fronts or not load or self.fronting: return self.fronts.get(path)
+        real = os.path.join(os.path.expanduser(self.P.setting('virtual_sdcard', 'path', '')), path); self.fronting = True
+        def work():
+            im = None
+            try:
+                w._nice(); from .part import Part
+                if os.path.exists(real): p = Part(real); im = p.front(); p.close()
+            except Exception as e: log.info('shape of %s: %s', path, e)
+            self.loop.call_soon_threadsafe(done, im)
+        def done(im):
+            self.fronting = False; len(self.fronts) > 40 and self.fronts.pop(next(iter(self.fronts))); self.fronts[path] = im; self.touch()
+        threading.Thread(target=work, daemon=True).start(); return None
+
     def history(self, path): return self.hist.get(path)
 
     async def load_files(self):
@@ -354,7 +377,7 @@ class App:
             f = await self.web.get('/server/files/list?root=gcodes'); f = sorted(f, key=lambda x: -x['modified']); new = {x['path']: (x['modified'], x.get('size')) for x in f}
             for p in [p for p, m in self.marks.items() if new.get(p) != m]:   # another file under the same name
                 if (getattr(self.part, 'name', None) or ('',))[0] == p: self.part.name = None   # drawn again, also when the size is the same
-                self.P.meta.pop(p, None); self.asked = {x for x in self.asked if x != p and not (isinstance(x, tuple) and x[1][0] == p)}; self.photos = {k: v for k, v in self.photos.items() if k[0] != p}
+                self.P.meta.pop(p, None); self.fronts.pop(p, None); self.asked = {x for x in self.asked if x != p and not (isinstance(x, tuple) and x[1][0] == p)}; self.photos = {k: v for k, v in self.photos.items() if k[0] != p}
             self.marks = new; self.P.files = f; self.touch()
             h = await self.web.get('/server/history/list?limit=200&order=asc'); self.hist = {j['filename']: j['total_duration'] for j in h['jobs'] if j['status'] == 'completed'}
             self.P.totals = (await self.web.get('/server/history/totals'))['job_totals']
@@ -592,8 +615,10 @@ class App:
         if getattr(s, 'last_name', n) != n: s.sel = None; s.editing = False   # new buttons: start on the first, safe one
         s.last_name = n
         if not self.sleeping and (id(s), n) != self.page_seen: self.page_seen = id(s), n; self.own = self.page_seen == self.mine; self.page_at = time.time()
+        look = ORIGINAL if d.small else THEMES.get(self.conf['theme'], ORIGINAL); own = look.pages.get(type(s).__name__)   # the small screen has only Original
+        if not own: look = ORIGINAL   # a page this theme does not draw yet
         for _ in range(3):
-            p = Page(s.night); p.sel = s.sel; p.editing = s.editing; s.draw(p); ids = [t[0] for t in p.targets]
+            p = Page(s.night, look); p.sel = s.sel; p.editing = s.editing; own(s, p) if own else s.draw(p); ids = [t[0] for t in p.targets]
             if s.sel is None or ids and s.sel not in ids: s.sel = (p.start if p.start in ids else ids[0]) if ids else None; s.editing = False
             s.targets = p.targets
             if p.sel == s.sel or not ids: break

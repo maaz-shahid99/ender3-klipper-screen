@@ -33,9 +33,12 @@ class Screen:
 def temps(p, P, y, label='Bed'): ...
 
 
+def percent(P): return min(99, int(P.progress * 100)) if P.active else 100
+
+
 def job_cells(p, P, pct_color=YELLOW, left=None):
     """The title block under every printing screen."""
-    pct = min(99, int(P.progress * 100)) if P.active else 100; L = P.left; n, nt = P.nozzle; b, bt = P.bed
+    pct = percent(P); L = P.left; n, nt = P.nozzle; b, bt = P.bed
     p.first = 1   # as important as the buttons: drawn before everything above it
     p.fill(0, 336, 130, 101, NAVY, LINE); p.text(8, 341, 'Printed', 1, LINE, NAVY); p.text(8, 364, '%d%%' % pct, 9, pct_color, NAVY)
     if left: p.cell(129, 336, 143, 51, left[0], left[1], 3)
@@ -85,7 +88,7 @@ class Text(Screen):
 
 class Menu(Screen):
     def draw(self, p):
-        P, a = self.P, self.a; dry = P.drying(); f = len(P.files or [])
+        a = self.a
         # The drawing follows when the knob rests, so that the menu itself keeps up
         if time.time() - a.last_turn > .2 or not self.old.get('m'): self.old['m'] = p.sel or 'Print'
         else: a.loop.call_later(.22, a.touch)
@@ -93,9 +96,12 @@ class Menu(Screen):
         spots = {'Print': (137, 174, 20, 164), 'Filament': (81, 29, 40, 29), 'Preheat': (144, 155, 250, 155), 'Move': (206, 128, 250, 104), 'Level': (94, 198, 20, 204), 'System': (214, 218, 250, 206)}
         art.printer(p, art_sel == 'Filament'); names = list(spots)
         for i, n in enumerate(names): x, y, X, Y = spots[n]; p.line([(x, y), (X, Y)], YELLOW if n == art_sel else LINE); p.balloon(X, Y, i + 1, n == art_sel)
+        p.rows([(n, '%d %s' % (i + 1, n), sub, go) for i, (n, sub, go) in enumerate(self.entries())], 246, 39)
+    def entries(self):
+        P, a = self.P, self.a; dry = P.drying(); f = len(P.files or [])
         sub = {'Print': '%d files' % f if P.files is not None else '', 'Filament': 'Drying, ' + hm(dry['start'] + dry['total'] - time.time()) if dry else 'Load, dry' if P.can_dry else 'Load, unload', 'Preheat': '%d° / %d°' % (round(P.nozzle[0]), round(P.bed[0])) if 'heater_bed' in P.cfg else '%d°' % round(P.nozzle[0]), 'Move': 'X Y Z, home', 'Level': ', '.join((['screws'] if corner(P) and P.has_probe else []) + (['map'] if 'bed_mesh' in P.cfg and P.has_probe else []) or ['nozzle height']).capitalize(), 'System': 'See Setup' if any(s == 'needed' for _, s, _ in P.setup()) else 'Power was low' if a.low_power() else 'Info, restart'}
         go = {'Print': Files, 'Filament': Filament, 'Preheat': Preheat, 'Move': Move, 'Level': LevelMenu, 'System': System}
-        p.rows([(n, '%d %s' % (i + 1, n), sub[n], lambda c=go[n]: a.go(c(a))) for i, n in enumerate(names)], 246, 39)
+        return [(n, sub[n], lambda c=go[n]: a.go(c(a))) for n in go]
     def back(self): self.a.sleep()
 
 
@@ -144,10 +150,8 @@ class Files(Screen):
             p.shape([(86, 48), (158, 48), (190, 80), (190, 188), (86, 188)], BLUE, WHITE); p.line([(158, 48), (158, 80), (190, 80)])
             for y, x in ((112, 170), (134, 170), (156, 146)): p.dash((106, y), (x, y))
             p.text(12, 214, 'No files yet' if fs is not None else 'Reading files', 5); p.para(12, 256, 'Send one from OrcaSlicer or Mainsail and it appears here.' if fs is not None else 'One moment.'); p.acts([('b', 'Back', self.back)]); return
-        items = []
-        for f in fs: m = a.want_meta(f['path']) if False else P.meta.get(f['path']) or {}; e = m.get('estimated_time'); items.append((f['path'], pretty(f['path']), hm(e).replace(' ', '') if e else '', lambda f=f: a.go(File(a, f['path']))))
         p.start = fs[0]['path']; p.sel = p.sel or p.start; p.top_back(self.back)
-        have = {f['path'] for f in fs}; cur = p.sel if p.sel in have else self.old.get('f') if p.sel is not None and self.old.get('f') in have else fs[0]['path']; self.old['f'] = cur; m = a.want_meta(cur); i = [f['path'] for f in fs].index(cur)
+        items, cur = self.entries(p); m = a.want_meta(cur); i = [f['path'] for f in fs].index(cur)
         for f in fs[max(0, self.off - 1):self.off + 7]: a.want_meta(f['path'])
         p.text(12, 12, '%d of %d' % (i + 1, len(fs)), 1, LINE)
         # Previews are large: while the knob is turning keep the last one, and fetch the new one when it rests
@@ -158,6 +162,11 @@ class Files(Screen):
         else: art.cube(p, 82, 44, 190, 176)
         if m: p.text(12, 196, ', '.join(x for x in (hm(m['estimated_time']) if m.get('estimated_time') else '', '%d g' % round(m['filament_weight_total']) if m.get('filament_weight_total') else '', '%.1f mm tall' % m['object_height'] if m.get('object_height') else '') if x), 1, LINE)
         self.listing(p, items, 220, 43, 5); p.acts([('b', 'Back', self.back)])
+    def entries(self, p):
+        """All files, and the one the page is about: the selected one, or the last one before Back was."""
+        a, P = self.a, self.P; items = []; p.start = P.files[0]['path']; p.sel = p.sel or p.start
+        for f in P.files: e = (P.meta.get(f['path']) or {}).get('estimated_time'); items.append((f['path'], pretty(f['path']), hm(e).replace(' ', '') if e else '', lambda f=f: a.go(File(a, f['path']))))
+        have = {i[0] for i in items}; cur = p.sel if p.sel in have else self.old.get('f') if self.old.get('f') in have else p.start; self.old['f'] = cur; return items, cur
 
 
 class File(Screen):
@@ -186,8 +195,7 @@ class Print(Screen):
     def draw(self, p):
         a, P, w = self.a, self.P, self.a.part; m = self.mode()
         if m == 'heating': return self.heat(p)
-        if m == 'paused' and not self.paused_at: self.paused_at = time.time()
-        if m != 'paused': self.paused_at = None
+        self.pause_clock(m)
         z = P.g('gcode_move', 'gcode_position', [0, 0, 0, 0])[2]; h = w.height or (P.meta.get(P.file) or {}).get('object_height') or 0
         if w.state != 'ready' or not w.pic:
             art.cube(p, 46, 56, 226, 256); ph = a.photo(P.file, 176, 176, 48, 70)
@@ -212,19 +220,32 @@ class Print(Screen):
                 elif now < w.base - 1: p.line([(x - 10, now), (x - 10, w.base)], YELLOW); p.line([(x - 14, now), (x - 6, now)], YELLOW)
                 if m == 'paused': p.text(12, 6, 'Paused', 3, YELLOW)
                 p.text(12, 262, '%.1f mm' % w.z, 3, YELLOW); p.text(12, 292, 'Layer %d of %d' % (w.layer, w.layers), 2)
-        if m == 'paused':
-            job_cells(p, P, WHITE, ('Paused for', hm(time.time() - self.paused_at))); self.acts(p, [('r', 'Resume', lambda: a.job('resume', 'Resuming')), ('f', 'Filament', lambda: a.go(Filament(a))), ('c', 'Cancel', self.cancel)])
-        else:
-            job_cells(p, P); self.acts(p, [('p', 'Pause', lambda: a.job('pause', 'Pausing')), ('t', 'Tune', lambda: a.go(Tune(a))), ('s', 'Sleep', a.sleep), ('c', 'Cancel', self.cancel)])
+        if m == 'paused': job_cells(p, P, WHITE, ('Paused for', hm(time.time() - self.paused_at)))
+        else: job_cells(p, P)
+        self.acts(p, self.orders(m))
+
+    def pause_clock(self, m): self.paused_at = (self.paused_at or time.time()) if m == 'paused' else None
+    def percent(self): return percent(self.P)
+    def orders(self, m):
+        a = self.a; stop = ('c', 'Cancel', self.cancel)
+        if m == 'heating': return [stop]
+        if m == 'paused': return [('r', 'Resume', lambda: a.job('resume', 'Resuming')), ('f', 'Filament', lambda: a.go(Filament(a))), stop]
+        return [('p', 'Pause', lambda: a.job('pause', 'Pausing')), ('t', 'Tune', lambda: a.go(Tune(a))), ('s', 'Sleep', a.sleep), stop]
 
     def heat(self, p):
         P = self.P; (n, nt), (b, bt) = P.nozzle, P.bed; bed_ok = bt == 0 or b >= bt - 1.5; noz_ok = nt > 150 and n >= nt - 2; art.hot(p, 136, 128, YELLOW if not noz_ok else WHITE, 1.7, 2); art.bed(p, 36, 156, 201); not bed_ok and art.warmth(p, 196)
         p.cell(0, 210, 136, 76, 'Nozzle, to %d°' % nt if nt else 'Nozzle', '%d°' % round(n), 6, YELLOW if not noz_ok else WHITE); p.cell(135, 210, 137, 76, 'Bed, to %d°' % bt if bt else 'Bed', '%d°' % round(b), 6, YELLOW if not bed_ok else WHITE)
-        homed = P.homed(); r = self.a.rate; st = [('Bed', bed_ok, r('bed')), ('Nozzle', noz_ok, r('nozzle')), ('Home', homed and bed_ok, ''), ('Priming lines', False, '')]; first = True
-        for i, (a, ok, eta) in enumerate(st):
-            c = WHITE if ok else YELLOW if first else LINE; p.text(14, 300 + i * 32, a, 2, c); p.text(14, 300 + i * 32, 'Ready' if ok else (eta or 'Now') if first else 'Next', 2, c, align='right', w=244)
-            if not ok: first = False
-        self.acts(p, [('c', 'Cancel', self.cancel)])
+        now = True
+        for i, (a, ok, eta) in enumerate(self.steps()):
+            c = WHITE if ok else YELLOW if now else LINE; p.text(14, 300 + i * 32, a, 2, c); p.text(14, 300 + i * 32, eta, 2, c, align='right', w=244)
+            if not ok: now = False
+        self.acts(p, self.orders('heating'))
+    def steps(self):
+        """What happens before the first line: (name, done, how far)."""
+        P = self.P; (n, nt), (b, bt) = P.nozzle, P.bed; bed_ok = bt == 0 or b >= bt - 1.5; r = self.a.rate; out = []; first = True
+        for a, ok, eta in (('Bed', bed_ok, r('bed')), ('Nozzle', nt > 150 and n >= nt - 2, r('nozzle')), ('Home', P.homed() and bed_ok, ''), ('Priming lines', False, '')):
+            out.append((a, ok, 'Ready' if ok else (eta or 'Now') if first else 'Next')); first = first and ok
+        return out
 
     def acts(self, p, items):
         """An order was given and the printer has not followed it yet: say so, and take no second one."""
@@ -263,15 +284,20 @@ class Tune(Screen):
     def edit(self, k):
         n, u, lo, hi, st, g = self.spec(k); return Edit(lambda: self.snap()[k], lambda v: (self.mine.add(k), self.a.tune(k, g % (round(v * 2.55) if k == 'fan' else round(v)), v)), st, lo, hi, live=True)
     def draw(self, p):
-        v = dict(self.snap()); v.update({k: x for k, x in self.a.pending.items() if k in v}); k = p.sel if p.sel in self.SPEC else self.old.get('k', 'speed'); self.old['k'] = k
-        if self.editing and p.sel == k: v[k] = self.a.value
+        v, k = self.values(p)
         n, u, lo, hi, _, _ = self.spec(k); p.text(14, 12, n + ', while printing' if self.P.active else n, 2, LINE); p.big(8, 40, '%d' % round(v[k]), u); p.ruler(174, lo, hi, self.start[k], v[k]); dl = round(v[k] - self.start[k])
         p.text(8, 192, lo, 1, LINE); p.text(204, 192, hi, 1, LINE, align='right', w=60)
         if dl: p.text(94, 192, '%+d' % dl, 1, YELLOW, align='center', w=84)
-        z = self.P.g('gcode_move', 'homing_origin', [0, 0, 0, 0])[2]
-        p.rows([(q, self.SPEC[q][0], '%d%s' % (round(v[q]), self.SPEC[q][1]), self.edit(q)) for q in self.has()] + [('z', 'Z nudge', '%.3f mm' % z, lambda: self.a.go(Nudge(self.a)))], 218, 36, vfont=2)
+        p.rows([(q, self.SPEC[q][0], '%d%s' % (round(v[q]), self.SPEC[q][1]), self.edit(q)) for q in self.has()] + [('z', 'Z nudge', self.nudge()[2], self.nudge()[1])], 218, 36, vfont=2)
         if self.editing: p.fill(0, 436, 272, 44, NAVY); p.text(12, 448, 'Turn, then press to keep', 2, LINE)
-        else: p.acts([('k', 'Keep', self.back), ('u', 'Undo', self.undo), ('m', 'More', lambda: self.a.go(Advanced(self.a)))])
+        else: p.acts(self.orders())
+    def values(self, p):
+        """Every value as it is or is about to be, and the one the page is about."""
+        v = dict(self.snap()); v.update({k: x for k, x in self.a.pending.items() if k in v}); k = p.sel if p.sel in self.SPEC else self.old.get('k', 'speed'); self.old['k'] = k
+        if self.editing and p.sel == k: v[k] = self.a.value
+        return v, k
+    def nudge(self): return 'z', lambda: self.a.go(Nudge(self.a)), '%.3f mm' % self.P.g('gcode_move', 'homing_origin', [0, 0, 0, 0])[2]
+    def orders(self): return [('k', 'Keep', self.back), ('u', 'Undo', self.undo), ('m', 'More', lambda: self.a.go(Advanced(self.a)))]
     def undo(self):
         for k in list(self.mine): self.edit(k).set(self.start[k])   # not what the print itself changed
         self.mine.clear()
@@ -755,7 +781,7 @@ class Macros(Screen):
 class ScreenSet(Screen):
     def draw(self, p):
         a, c = self.a, self.a.conf; b = a.value if self.editing and p.sel == 'b' else c['brightness']; p.text(14, 12, 'Brightness', 2, LINE); p.big(8, 40, '%d' % b, '%'); p.ruler(174, 0, 100, c['brightness'], b); p.text(8, 192, 0, 1, LINE); p.text(204, 192, 100, 1, LINE, align='right', w=60)
-        p.rows([('b', 'Brightness', '%d%%' % b, Edit(lambda: c['brightness'], lambda v: a.set('brightness', int(v)), 5, 10, 100, live=True)), ('s', 'Sleep', 'Settings', lambda: a.go(SleepSet(a))), ('k', 'Knob', 'Reversed' if c['knob_reversed'] else 'Normal', lambda: a.set('knob_reversed', not c['knob_reversed'])), ('c', 'Clicks', 'On' if c['clicks'] else 'Off', lambda: a.set('clicks', not c['clicks'])), *([('p', 'Pictures', 'Real' if c['pictures'] else 'Boxes', lambda: a.go(PicTest(a)))] if d.has_pictures() else []), ('r', 'Redraw', 'All', a.repaint)], 216, 36); p.acts([('q', 'Back', self.back)])
+        r = [('b', 'Brightness', '%d%%' % b, Edit(lambda: c['brightness'], lambda v: a.set('brightness', int(v)), 5, 10, 100, live=True)), ('s', 'Sleep', 'Settings', lambda: a.go(SleepSet(a))), ('k', 'Knob', 'Reversed' if c['knob_reversed'] else 'Normal', lambda: a.set('knob_reversed', not c['knob_reversed'])), ('c', 'Clicks', 'On' if c['clicks'] else 'Off', lambda: a.set('clicks', not c['clicks'])), *([('p', 'Pictures', 'Real' if c['pictures'] else 'Boxes', lambda: a.go(PicTest(a)))] if d.has_pictures() else []), *([('m', 'Theme', c['theme'].capitalize(), lambda: a.set_theme('original' if c['theme'] == 'minimal' else 'minimal'))] if not d.small else []), ('r', 'Redraw', 'All', a.repaint)]; p.rows(r, 216, min(36, 219 // len(r))); p.acts([('q', 'Back', self.back)])
 
 
 class PicTest(Screen):

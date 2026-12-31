@@ -22,6 +22,7 @@ def _load():
                             ('part_seg_at', I, [P, C.c_uint32]), ('part_layer_of', I, [P, I]), ('part_layer_z', C.c_float, [P, I]),
                             ('part_layer_end', I, [P, I]), ('part_paint', I, [P, I]), ('part_view', I, [P, C.c_float, C.c_float, I, I, I, F]),
                             ('part_marks', None, [P, I, I]), ('part_dirty', I, [P, C.POINTER(I)]), ('part_rows', I, [P, I, I, I, I, I, B]),
+                            ('part_front', I, [P, I, I, B]),
                             ('part_flat', I, [P, I, I, I, I, I, I, B, F])]:
         f = getattr(L, name); f.restype = res; f.argtypes = args
     _lib = L
@@ -89,6 +90,12 @@ class Part:
         if self.L.part_rows(self.p, r0, r1, int(hot), gx, gy, buf):
             raise MemoryError
         return bytes(buf)
+
+    def front(self, most=240):
+        """The part seen straight from the front, as a picture of 0 and 255."""
+        from PIL import Image
+        w, h = max(self.x1 - self.x0, .1), max(self.height, .1); k = most / max(w, h); w, h = max(1, round(w * k)), max(1, round(h * k)); buf = (C.c_uint8 * (w * h))()
+        self.L.part_front(self.p, w, h, buf); return Image.frombytes('L', (w, h), bytes(buf)).point(lambda v: 255 if v else 0)
 
     def flat(self, layer, seg, w, h, gx=0, gy=0):
         buf = (C.c_uint8 * (w * h * 3))(); o = (C.c_float * 2)()

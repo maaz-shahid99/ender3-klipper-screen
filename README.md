@@ -73,6 +73,8 @@ To go back: `install/uninstall.sh`, then flash your own Klipper firmware again.
 
 **System > Screen > Pictures** shows two test pictures. Answer Yes only if you see both. Until then previews and the growing part are drawn with small boxes, which every screen can do. The V3 SE always uses boxes.
 
+**System > Screen > Theme** changes between Original and Minimal, a light and quiet look. So far Minimal draws Home, Files, Print and Tune, and every other page looks as in Original. The V3 SE always uses Original.
+
 ![Pages on the 240 x 320 screen](docs/img/pages-240x320.png)
 
 ## If something looks wrong
@@ -89,4 +91,4 @@ To go back: `install/uninstall.sh`, then flash your own Klipper firmware again.
 Low-power warnings only exist on a Raspberry Pi. Elsewhere the screen says "No sensor".
 
 ## License
-[GPLv3](LICENSE), like the original. Letters: IBM Plex Mono (SIL Open Font License).
+[GPLv3](LICENSE), like the original. Letters: IBM Plex Mono and Inter (SIL Open Font License, see [fonts](fonts)).

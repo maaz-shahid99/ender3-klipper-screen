@@ -309,6 +309,20 @@ int part_rows(Part *p, int r0, int r1, int hot, int gridx, int gridy, uint8_t *r
 }
 
 // One layer from straight above, drawn up to segment n: for parts too flat to grow
+// The part seen straight from the front: 1 for every spot of the w x h grid with plastic in it.
+int part_front(Part *p, int w, int h, uint8_t *m) {
+    float *b = p->box, kx = w / fmaxf(b[2] - b[0], .01f), ky = h / fmaxf(b[4], .01f), below = 0, z = 0;
+    memset(m, 0, (size_t)w * h);
+    for (int i = 0; i < p->n; i++) {
+        Seg *s = p->s + i;
+        if (s->z != z) { below = s->z > z && s->z - z < 1 ? z : fmaxf(0, s->z - .3f); z = s->z; }
+        int x0 = (fminf(s->x1, s->x2) - b[0]) * kx, x1 = (fmaxf(s->x1, s->x2) - b[0]) * kx, y0 = h - (int)ceilf(z * ky), y1 = h - 1 - (int)(below * ky);
+        if (x0 < 0) x0 = 0; if (x1 >= w) x1 = w - 1; if (y0 < 0) y0 = 0; if (y1 >= h) y1 = h - 1;
+        for (int y = y0; y <= y1; y++) memset(m + (size_t)y * w + x0, 1, x1 >= x0 ? x1 - x0 + 1 : 0);
+    }
+    return 0;
+}
+
 int part_flat(Part *p, int l, int n, int w, int h, int gridx, int gridy, uint8_t *rgb, float *o) {
     const int ss = 3; int a = p->lay[l - 1], e = part_layer_end(p, l); float *b = p->box, S = fminf((w - 4) * ss / (b[2] - b[0] + .5f), (h - 4) * ss / (b[3] - b[1] + .5f));
     int W = w * ss, H = h * ss; uint8_t *m = calloc((size_t)W, H); if (!m) return -1;

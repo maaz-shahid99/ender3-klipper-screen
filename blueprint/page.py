@@ -180,6 +180,13 @@ class Page:
 
     # ---- controls ----
     # How these look is up to the theme (theme.py)
+    def title(self, s, sub='', quick=False): self.look.title(self, s, sub, quick)
+    def amount(self, x, y, s, size, c=None): return self.look.amount(self, x, y, s, size, c)
+    def slab(self, x, y, w, h, c, r=12, under=None): self.look.slab(self, x, y, w, h, c, r, under)
+    def meter(self, x, y, w, f, c=None): self.look.meter(self, x, y, w, f, c)
+    def slider(self, x, y, w, f, on=False, held=False): self.look.slider(self, x, y, w, f, on, held)
+    def tower(self, x, foot, shape, grown=1.0, c=None): self.look.tower(self, x, foot, shape, grown, c)
+    def hint(self, turn, press, hold=''): self.look.hint(self, turn, press, hold)
     def big(self, x, y, s, unit='', night=False): return self.look.big(self, x, y, s, unit, night)
     def num(self, x, y, s, unit='', c=YELLOW): return self.look.num(self, x, y, s, unit, c)
     def bar(self, x, y, w, p, c=YELLOW): return self.look.bar(self, x, y, w, p, c)
