@@ -50,7 +50,7 @@ class Fake:
                 self.put(gcode_move={'gcode_position': q})
             elif c == 'DRY_FILAMENT': self.put(heater_bed={'target': float(a['TEMP'])}, idle_timeout={'idle_timeout': float(a['HOURS']) * 3600 + 600})
             elif c == 'STOP_DRYING': self.put(heater_bed={'target': 0}, idle_timeout={'idle_timeout': 600})
-            elif c == 'PROBE_CALIBRATE': self.put(manual_probe={'is_active': True, 'z_position': 1.65})
+            elif c == 'PROBE_CALIBRATE': self.put(manual_probe={'is_active': True, 'z_position': 8.28})
             elif c == 'TESTZ': self.put(manual_probe={'z_position': round(self.st['manual_probe']['z_position'] + float(a['Z']), 3)})
             elif c in ('ACCEPT', 'ABORT'): self.put(manual_probe={'is_active': False})
             elif c == 'SCREW_TILT': self.put(screws_tilt_adjust={'results': {'screw1': {'z': 1.65, 'sign': 'CW', 'adjust': '00:00', 'is_base': True}, 'screw2': {'z': 1.66, 'sign': 'CW', 'adjust': '00:01', 'is_base': False}, 'screw3': {'z': 1.685, 'sign': 'CCW', 'adjust': '00:03', 'is_base': False}, 'screw4': {'z': 1.655, 'sign': 'CW', 'adjust': '00:01', 'is_base': False}}})

@@ -190,8 +190,8 @@ class Page:
     def dimh(self, x0, x1, y, c=LINE): self.line([(x0, y), (x1, y)], c); self.line([(x0 + 8, y - 4), (x0, y), (x0 + 8, y + 4)], c); self.line([(x1 - 8, y - 4), (x1, y), (x1 - 8, y + 4)], c)
 
     def bar(self, x, y, w, p, c=YELLOW):
-        self.line([(x, y - 7), (x, y + 7)], LINE); self.line([(x + w, y - 7), (x + w, y + 7)], LINE); x, y, w, _ = self.spot(x, y, w, 1); e = int(x + w * max(0, min(1, p)))
-        self.add((x, y - 2, x + w, y + 2), (d.rect(c, x + 1, y - 2, e, y + 2) if e > x else b'') + (d.rect(NAVY, e + 1, y - 2, x + w - 1, y - 1) + d.rect(LINE, e + 1, y, x + w - 1, y) + d.rect(NAVY, e + 1, y + 1, x + w - 1, y + 2) if e < x + w - 2 else b''), True)
+        self.line([(x, y - 7), (x, y + 7)], LINE); self.line([(x + w, y - 7), (x + w, y + 7)], LINE); x, y, w, _ = self.spot(x, y, w, 1); e = min(x + w - 1, int(x + w * max(0, min(1, p))))   # the end mark stays free
+        self.add((x, y - 2, x + w, y + 2), (d.rect(c, x + 1, y - 2, e, y + 2) if e > x else b'') + (d.rect(NAVY, e + 1, y - 2, x + w - 1, y - 1) + d.rect(LINE, e + 1, y, x + w - 1, y) + d.rect(NAVY, e + 1, y + 1, x + w - 1, y + 2) if e < x + w - 1 else b''), True)
 
     def ruler(self, y, lo, hi, was, now):
         self.line([(16, y), (256, y)], LINE)

@@ -210,10 +210,15 @@ class Printer:
     def low_melt(self): return max(self.setting('extruder', 'min_extrude_temp', 170) + 15, 150)
     @property
     def longest_push(self): return int(max(5, min(100, self.setting('extruder', 'max_extrude_only_distance', 50))))
-    def on_bed(self, x, y, box):
-        """A place on the bed, inside this box on the screen (x0, y0, x1, y1)."""
-        hi, lo = self.g('toolhead', 'axis_maximum', [235, 235]), self.g('toolhead', 'axis_minimum', [0, 0]); z = [v if v < -20 else 0 for v in lo[:2]]; f = lambda v, i: max(0, min(1, (v - z[i]) / max(1, hi[i] - z[i])))   # a little below 0 is only the endstop
-        return box[0] + f(x, 0) * (box[2] - box[0]), box[3] - f(y, 1) * (box[3] - box[1])
+    def bed_plan(self, pts, box):
+        """Places on the bed, to scale and in the middle of this box on the screen (x0, y0, x1, y1).
+        Screws are given as nozzle places, off to one side by the probe's offset, so only their distances count."""
+        if not pts: return []
+        hi, lo = self.g('toolhead', 'axis_maximum', [235, 235]), self.g('toolhead', 'axis_minimum', [0, 0]); out = []
+        for i, sign in ((0, 1), (1, -1)):
+            v = [q[i] for q in pts]; low = lo[i] if lo[i] < -20 else 0   # a little below 0 is only the endstop
+            k = (box[i + 2] - box[i]) / max(1, hi[i] - low, max(v) - min(v)); mid = (max(v) + min(v)) / 2; out.append([(box[i] + box[i + 2]) / 2 + sign * k * (q - mid) for q in v])
+        return list(zip(*out))
 
     def setup(self, versions=None):
         """What this printer can do with the screen: (name, state, what to add). State: ok, needed or optional."""
