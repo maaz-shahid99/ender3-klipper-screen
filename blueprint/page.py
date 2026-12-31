@@ -1,11 +1,8 @@
 """A page is a list of drawn items. Only what changed is sent to the screen."""
 import difflib, math
 from . import dwin as d
+from .theme import BLUE, DIM, DUSK, GRID, LINE, NAVY, NIGHT, ORIGINAL, RED, WHITE, YELLOW, grid_x, grid_y
 
-NAVY, GRID, LINE, WHITE, YELLOW, BLUE, RED = (d.rgb(h) for h in ('#0B2C63', '#1A427F', '#9CC2F7', '#EAF3FF', '#FFD84D', '#123F86', '#FF7A59'))
-NIGHT, DUSK, DIM = d.rgb('#050F24'), d.rgb('#2B4A80'), d.rgb('#5F86BF')
-def grid_x(): return range(16, d.W, 24)
-def grid_y(): return range(0, d.H, 24)
 
 
 class Item:
@@ -59,12 +56,12 @@ def wrap(s, n):
 
 
 class Page:
-    def __init__(self, night=False):
-        self.items = []; self.night = night; self.targets = []; self.sel = None; self.editing = False; self.n = 0; self.first = 0; self.grp = None; self.start = None
+    def __init__(self, night=False, look=None):
+        self.look = look or ORIGINAL; self.items = []; self.night = night; self.targets = []; self.sel = None; self.editing = False; self.n = 0; self.first = 0; self.grp = None; self.start = None
 
     def copy(self):
         """The same page with items of its own, so a second painter can draw it too."""
-        q = Page(self.night); q.items = []
+        q = Page(self.night, self.look); q.items = []
         for n, it in enumerate(self.items): c = Item(it.key if isinstance(it.key, str) else n, it.box, it.cmd, it.solid, it.color, it.geo, it.pts, it.first, it.grp); c.rects = it.rects; c.jpeg = it.jpeg; q.items.append(c)
         return q
 
@@ -112,14 +109,6 @@ class Page:
         for ln in wrap(s, int(w // cw)):
             self.text(x, y, ln, font, c); y += ch + gap
         return y
-
-    def big(self, x, y, s, unit='', night=False):
-        """Large digits."""
-        c = DIM if night else YELLOW; self.text(x, y + 4, s, 9, c); unit and self.text(x + 32 * len(s) + 2, y + 32, unit, 5, c)
-
-    def num(self, x, y, s, unit='', c=YELLOW):
-        self.text(x, y, s, 9, c)
-        if unit: self.text(x + 32 * len(s) + 4, y + 26, unit, 5, c)
 
     def line(self, pts, c=WHITE, w=1, close=False):
         pts = list(pts)
@@ -189,59 +178,25 @@ class Page:
     def dimv(self, x, y0, y1, c=LINE): self.line([(x, y0), (x, y1)], c); self.line([(x - 4, y0 + 8), (x, y0), (x + 4, y0 + 8)], c); self.line([(x - 4, y1 - 8), (x, y1), (x + 4, y1 - 8)], c)
     def dimh(self, x0, x1, y, c=LINE): self.line([(x0, y), (x1, y)], c); self.line([(x0 + 8, y - 4), (x0, y), (x0 + 8, y + 4)], c); self.line([(x1 - 8, y - 4), (x1, y), (x1 - 8, y + 4)], c)
 
-    def bar(self, x, y, w, p, c=YELLOW):
-        self.line([(x, y - 7), (x, y + 7)], LINE); self.line([(x + w, y - 7), (x + w, y + 7)], LINE); x, y, w, _ = self.spot(x, y, w, 1); e = min(x + w - 1, int(x + w * max(0, min(1, p))))   # the end mark stays free
-        self.add((x, y - 2, x + w, y + 2), (d.rect(c, x + 1, y - 2, e, y + 2) if e > x else b'') + (d.rect(NAVY, e + 1, y - 2, x + w - 1, y - 1) + d.rect(LINE, e + 1, y, x + w - 1, y) + d.rect(NAVY, e + 1, y + 1, x + w - 1, y + 2) if e < x + w - 1 else b''), True)
-
-    def ruler(self, y, lo, hi, was, now):
-        self.line([(16, y), (256, y)], LINE)
-        for i in range(21): self.line([(16 + 12 * i, y), (16 + 12 * i, y - (14 if i % 5 == 0 else 7))], LINE)
-        k = lambda v: 16 + 240 * max(0, min(1, (v - lo) / (hi - lo))); a, b = k(was), k(now)
-        if abs(b - a) > 2: self.line([(a, y), (a, y + 12), (b, y + 12), (b, y)], YELLOW)
-        self.shape([(b, y - 16), (b - 7, y - 30), (b + 7, y - 30)], YELLOW)
-
-    def balloon(self, x, y, n, on=False):
-        self.disc(x, y, 12, YELLOW if on else NAVY, YELLOW if on else WHITE); self.text(x - 4, y - 8, n, 1, NAVY if on else WHITE)
-
     # ---- controls ----
+    # How these look is up to the theme (theme.py)
+    def big(self, x, y, s, unit='', night=False): return self.look.big(self, x, y, s, unit, night)
+    def num(self, x, y, s, unit='', c=YELLOW): return self.look.num(self, x, y, s, unit, c)
+    def bar(self, x, y, w, p, c=YELLOW): return self.look.bar(self, x, y, w, p, c)
+    def ruler(self, y, lo, hi, was, now): return self.look.ruler(self, y, lo, hi, was, now)
+    def balloon(self, x, y, n, on=False): return self.look.balloon(self, x, y, n, on)
+    def rows(self, items, top=246, h=38, font=2, vfont=1, box=True): return self.look.rows(self, items, top, h, font, vfont, box)
+    def acts(self, items, base=YELLOW): return self.look.acts(self, items, base)
+    def top_back(self, act): return self.look.top_back(self, act)
+    def cell(self, x, y, w, h, label, value, font=4, c=WHITE, bg=NAVY): return self.look.cell(self, x, y, w, h, label, value, font, c, bg)
+    def grid2(self, items, top, h): return self.look.grid2(self, items, top, h)
+    def head(self, a, b=''): return self.look.head(self, a, b)
+
     def target(self, tid, press=None, edit=None):
         self.targets.append((tid, press, edit))
         if self.sel is None: self.sel = tid
         return self.sel == tid
 
-    def rows(self, items, top=246, h=38, font=2, vfont=1, box=True):
-        """items: (id, label, value, press or Edit)"""
-        for i, it in enumerate(items):
-            tid, a, v, act = it; y = top + i * h; edit = act if isinstance(act, Edit) else None
-            on = self.target(tid, None if edit else act, edit); ed = on and self.editing and edit; self.first, self.grp = 2 if on else 1, ('row', i)
-            bg = NAVY if ed or not on else YELLOW; fg = YELLOW if ed else NAVY if on else WHITE
-            if ed: self.fill(0, y, 272, h, NAVY, YELLOW, 3); v = '◄ %s ►' % v
-            else: self.fill(0, y, 272, h, bg, None); self.fill(0, y, 272, 1, LINE)
-            cw, ch = d.FONTS[font]; vw, vh = d.FONTS[vfont]; v = str(v)
-            self.text(12, y + (h - ch) // 2 + 1, a, font, fg, bg, w=248 - len(v) * vw - 6 if v else 248)
-            if v: self.text(12, y + (h - vh) // 2 + 1, v, vfont, fg if on else LINE, bg, 'right', 248)
-            self.first, self.grp = 0, None
-
-    def acts(self, items, base=YELLOW):
-        n = len(items); x = 0
-        for i, it in enumerate(items):
-            tid, a, act = it[:3]; hot = it[3] if len(it) > 3 else base; w = 272 * (i + 1) // n - x; on = self.target(tid, act); self.first, self.grp = 2 if on else 1, ('act', i); f = 2 if len(a) * 10 <= w - 6 else 1; cw, ch = d.FONTS[f]
-            self.fill(x, 436, w, 44, hot if on else NAVY, LINE); self.text(x + 1, 436 + (44 - ch) // 2, a, f, NAVY if on else WHITE, hot if on else NAVY, 'center', w - 2); x += w; self.first, self.grp = 0, None
-
-    def top_back(self, act):
-        """A second Back above a long list, one step up from its first line."""
-        on = self.target('t', act); self.first, self.grp = 2 if on else 1, ('top', 0)
-        self.fill(186, 6, 80, 27, YELLOW if on else NAVY, LINE); self.text(187, 10, '◄ Back', 2, NAVY if on else WHITE, YELLOW if on else NAVY, 'center', 78); self.first, self.grp = 0, None
-
-    def cell(self, x, y, w, h, label, value, font=4, c=WHITE, bg=NAVY):
-        self.fill(x, y, w, h, bg, LINE); k = NAVY if bg != NAVY else LINE
-        self.text(x + 8, y + 4, label, 1, k, bg, w=w - 10); self.text(x + 8, y + 20, value, font, NAVY if bg != NAVY else c, bg, w=w - 10)
-
-    def grid2(self, items, top, h):
-        for i, (a, v, hot) in enumerate(items):
-            self.cell((i % 2) * 135, top + i // 2 * (h - 1), 137 if i % 2 else 136, h, a, v, 3 if len(v) * 12 <= 126 else 2, WHITE, YELLOW if hot else NAVY)
-
-    def head(self, a, b=''): self.text(12, 10, a, 3, WHITE); b and self.text(12, 36, b, 1, LINE)
 
 
 class Edit:
@@ -253,24 +208,9 @@ class Edit:
 class Painter:
     """Knows what is on the screen, and works out the smallest update."""
     def __init__(self):
-        self.shown = None; self.kind = None; self.paper = None; self.seq = 0; self.header = None
+        self.shown = None; self.kind = None; self.look = ORIGINAL; self.paper = None; self.seq = 0; self.header = None
 
     def reset(self): self.shown = None; self.header = None
-
-    def _grid(self, box):
-        x0, y0, x1, y1 = box; out = d.rect(self.paper, x0, y0, x1, y1)
-        if self.paper == NAVY:
-            for x in grid_x():
-                if x0 <= x <= x1: out += d.poly(GRID, [(x, y0), (x, y1)])
-            for y in grid_y():
-                if y0 <= y <= y1: out += d.poly(GRID, [(x0, y), (x1, y)])
-        return out
-
-    def _blank(self):
-        out = d.clear(self.paper)
-        if self.paper == NAVY:
-            out += b''.join(d.rect(GRID, x, 0, x, d.H - 1) for x in grid_x()) + b''.join(d.rect(GRID, 0, y, d.W - 1, y) for y in grid_y())
-        return out
 
     def _match(self, items):
         """Give each item the key of the same thing on the screen, also when something was added or removed before it."""
@@ -294,7 +234,7 @@ class Painter:
         for i in range(len(under) - 1, -1, -1):
             c, x0, y0, x1, y1 = under[i].rects[-1]
             if x0 <= box[0] and y0 <= box[1] and x1 >= box[2] and y1 >= box[3]: under = under[i:]; break
-        else: out = self._grid(box)
+        else: out = self.look.clean(box, self.paper)
         for it in under:
             for c, x0, y0, x1, y1 in it.rects:
                 x0, y0, x1, y1 = max(x0, box[0]), max(y0, box[1]), min(x1, box[2]), min(y1, box[3])
@@ -303,9 +243,9 @@ class Painter:
 
     def update(self, page, kind, budget):
         """Bytes to send now (about budget), and whether more is waiting."""
-        paper = NIGHT if page.night else NAVY; out = b''
-        if self.shown is None or kind != self.kind or paper != self.paper:
-            self.paper, self.kind, self.shown = paper, kind, {}; out = self._blank()
+        paper = page.look.paper(page.night); out = b''
+        if self.shown is None or kind != self.kind or paper != self.paper or page.look is not self.look:
+            self.look, self.paper, self.kind, self.shown = page.look, paper, kind, {}; out = page.look.blank(paper)
         self._match(page.items); old = self.shown; keys = {it.key for it in page.items}; damage = []; gone = []; new = {}
         # glass is what this item last left on the screen: (look, box), or None
         for k, o in old.items():
