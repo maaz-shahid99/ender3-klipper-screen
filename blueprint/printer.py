@@ -1,5 +1,5 @@
 """What we know about the printer, and the picture of the part."""
-import asyncio, io, math, os, sys, tempfile, threading, time
+import asyncio, io, math, os, re, sys, tempfile, threading, time
 from PIL import Image, ImageOps
 from . import dwin as d
 from .net import Closed, Refused, quote
@@ -209,8 +209,27 @@ class Printer:
         """Is there a macro of this name that takes these parameters? Others may use the same name for something else."""
         m = next((v for k, v in self.cfg.items() if k.lower() == ('gcode_macro ' + n).lower()), None)
         return m is not None and all('params.' + x.lower() in (m.get('gcode') or '').lower() for x in params)
+    def macro_text(self, n): return (next((v for k, v in self.cfg.items() if k.lower() == ('gcode_macro ' + n).lower()), None) or {}).get('gcode') or ''
     @property
-    def can_dry(self): return self.has_macro('DRY_FILAMENT', 'TEMP', 'HOURS') and self.has_macro('STOP_DRYING')
+    def restores_heat(self): return 'last_extruder_temp' in self.macro_text('RESUME')   # Mainsail's own heats again after a timeout
+    def moves_unhomed(self, m, deep=3):
+        """Does this macro seem to move the head without homing it, or looking whether it is homed?"""
+        t = self.macro_text(m)
+        if 'homed_axes' in t: return False
+        for ln in t.split('\n'):
+            w = ln.split(';')[0].split('#')[0].upper().split()
+            if not w: continue
+            if w[0] == 'G28': return False
+            if w[0] in ('G0', 'G1') and any(x[0] in 'XYZ' for x in w[1:]): return True
+            if deep and w[0] != m.upper() and self.macro_text(w[0]):
+                if re.search(r'^\s*G28\b', self.macro_text(w[0]), re.M | re.I): return False
+                if self.moves_unhomed(w[0], deep - 1): return True
+        return False
+    @property
+    def sensors(self): return [k for k in self.cfg if k.startswith(('filament_switch_sensor ', 'filament_motion_sensor '))]
+    def no_filament(self): return any(self.g(k, 'enabled', False) and self.g(k, 'filament_detected', True) is False for k in self.sensors)
+    @property
+    def can_dry(self): return 'heater_bed' in self.cfg and self.has_macro('DRY_FILAMENT', 'TEMP', 'HOURS') and self.has_macro('STOP_DRYING')
 
     # ---- limits, from this printer's own configuration ----
     def top_temp(self, h):
@@ -219,7 +238,9 @@ class Printer:
     @property
     def low_melt(self): return max(self.setting('extruder', 'min_extrude_temp', 170) + 15, 150)
     @property
-    def longest_push(self): return int(max(5, min(100, self.setting('extruder', 'max_extrude_only_distance', 50))))
+    def min_melt(self): return self.setting('extruder', 'min_extrude_temp', 170)   # Klipper moves no colder filament
+    @property
+    def longest_push(self): return int(max(1, min(100, self.setting('extruder', 'max_extrude_only_distance', 50))))
     def bed_plan(self, pts, box):
         """Places on the bed, to scale and in the middle of this box on the screen (x0, y0, x1, y1).
         Screws are given as nozzle places, off to one side by the probe's offset, so only their distances count."""

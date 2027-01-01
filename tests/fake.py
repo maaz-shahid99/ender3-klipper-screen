@@ -30,17 +30,21 @@ class Fake:
         for ln in s.split('\n'):
             self.log.append(ln); c = ln.split()[0].upper() if ln.split() else ''; a = dict(x.split('=', 1) for x in ln.split()[1:] if '=' in x); S = lambda k: next((float(x[1:]) for x in ln.split()[1:] if x[0] == k and '=' not in x), None)
             if c in self.fail: raise ValueError(self.fail[c])
-            if c in ('G1',) and not self.st['toolhead']['homed_axes'] and any(x[0] in 'XYZ' for x in ln.split()[1:]): raise ValueError('Must home axis first: 0.0 0.0 0.0')
+            if c == 'G1' and '=' not in ln: self.check_move(S)
             w = self.hold.get(c)
             if w:
                 self.off = asyncio.Event(); done, rest = await asyncio.wait([asyncio.ensure_future(w(self)), asyncio.ensure_future(self.off.wait())], return_when=asyncio.FIRST_COMPLETED); [x.cancel() for x in rest]; off, self.off = self.off.is_set(), None
                 if off: raise ValueError('Cancelled on the screen')
-            if c == 'G28': self.put(toolhead={'homed_axes': 'xyz'})
+            if c == 'G28': self.put(toolhead={'homed_axes': ''.join(sorted(set(self.st['toolhead']['homed_axes']) | {x[0].lower() for x in ln.split()[1:] if x[0] in 'XYZ'})) if any(x[0] in 'XYZ' for x in ln.split()[1:]) else 'xyz'})
             elif c == 'M84': self.put(toolhead={'homed_axes': ''})
             elif c == 'M220': self.put(gcode_move={'speed_factor': S('S') / 100})
             elif c == 'M221': self.put(gcode_move={'extrude_factor': S('S') / 100})
             elif c == 'M106': self.put(fan={'speed': S('S') / 255})
-            elif c == 'SET_HEATER_TEMPERATURE': self.put(**{a['HEATER']: {'target': float(a['TARGET'])}})
+            elif c == 'SET_HEATER_TEMPERATURE':
+                top = self.cfg.get(a['HEATER'], {}).get('max_temp')
+                if top is None: raise ValueError("The value '%s' is not valid for HEATER" % a['HEATER'])
+                if float(a['TARGET']) > top: raise ValueError('Requested temperature (%s) out of range (0.0:%s)' % (a['TARGET'], top))
+                self.put(**{a['HEATER']: {'target': float(a['TARGET'])}})
             elif c == 'SET_GCODE_OFFSET': z = float(a['Z']) if 'Z' in a else self.st['gcode_move']['homing_origin'][2] + float(a['Z_ADJUST']); self.put(gcode_move={'homing_origin': [0, 0, z, 0]})
             elif c == 'SET_PRESSURE_ADVANCE': self.put(extruder={'pressure_advance': float(a['ADVANCE'])})
             elif c == 'SET_VELOCITY_LIMIT': self.put(toolhead={'max_' + {'ACCEL': 'accel', 'VELOCITY': 'velocity'}[k]: float(v) for k, v in a.items()})
@@ -50,10 +54,22 @@ class Fake:
                 self.put(gcode_move={'gcode_position': q})
             elif c == 'DRY_FILAMENT': self.put(heater_bed={'target': float(a['TEMP'])}, idle_timeout={'idle_timeout': float(a['HOURS']) * 3600 + 600})
             elif c == 'STOP_DRYING': self.put(heater_bed={'target': 0}, idle_timeout={'idle_timeout': 600})
-            elif c == 'PROBE_CALIBRATE': self.put(manual_probe={'is_active': True, 'z_position': 8.28})
+            elif c == 'PROBE_CALIBRATE': self.put(manual_probe={'is_active': True, 'z_position': 8.28}); self.z0 = 8.28
+            elif c in ('TESTZ', 'ACCEPT', 'ABORT') and not self.st['manual_probe']['is_active']: raise ValueError('Unknown command:"%s"' % c)
             elif c == 'TESTZ': self.put(manual_probe={'z_position': round(self.st['manual_probe']['z_position'] + float(a['Z']), 3)})
-            elif c in ('ACCEPT', 'ABORT'): self.put(manual_probe={'is_active': False})
+            elif c in ('ACCEPT', 'ABORT'):
+                if c == 'ACCEPT' and self.st['manual_probe']['z_position'] >= self.z0: self.out('// Manual probe failed! Use TESTZ commands to position the'); self.out('// nozzle prior to running ACCEPT.')
+                self.put(manual_probe={'is_active': False})
             elif c == 'SCREW_TILT': self.put(screws_tilt_adjust={'results': {'screw1': {'z': 1.65, 'sign': 'CW', 'adjust': '00:00', 'is_base': True}, 'screw2': {'z': 1.66, 'sign': 'CW', 'adjust': '00:01', 'is_base': False}, 'screw3': {'z': 1.685, 'sign': 'CCW', 'adjust': '00:03', 'is_base': False}, 'screw4': {'z': 1.655, 'sign': 'CW', 'adjust': '00:01', 'is_base': False}}})
+    def check_move(self, S):
+        """Klipper's own rules for a move."""
+        t = self.st['toolhead']; x = self.cfg['extruder']; e = S('E'); moved = [i for i, k in enumerate('XYZ') if S(k) is not None]
+        for i in moved:
+            if 'xyz'[i] not in t['homed_axes']: raise ValueError('Must home axis first: 0.0 0.0 0.0 [0.0]')
+            z = S('XYZ'[i]) + self.st['gcode_move']['homing_origin'][i]
+            if not t['axis_minimum'][i] <= z <= t['axis_maximum'][i]: raise ValueError('Move out of range: %.3f' % z)
+        if e is not None and self.st['extruder']['temperature'] < x.get('min_extrude_temp', 170): raise ValueError("Extrude below minimum temp\nSee the 'min_extrude_temp' config option for details")
+        if e is not None and not moved and abs(e) > x.get('max_extrude_only_distance', 50): raise ValueError('Extrude only move too long (%.3fmm vs %.3fmm)' % (e, x.get('max_extrude_only_distance', 50)))
     def begin(self, f, dur=0, frac=0, **k):
         sz = os.path.getsize(G + f); self.put(print_stats={'state': 'printing', 'filename': f, 'print_duration': dur, 'filament_used': dur * 1.2}, virtual_sdcard={'file_path': G + f, 'file_size': sz, 'file_position': int(sz * frac), 'progress': frac, 'is_active': True}, toolhead={'homed_axes': 'xyz'}, extruder={'temperature': 210, 'target': 210}, heater_bed={'temperature': 60, 'target': 60}, fan={'speed': .6})
 
@@ -70,7 +86,10 @@ class Fake:
                     t = p['response_template']; f = lambda st: send(dict(t, params={'status': json.loads(json.dumps(st))})); self.clients.append(f); subs.append(f); res = {'status': self.st}
                 elif m == 'gcode/subscribe_output': t2 = p['response_template']; self.out = lambda s: send(dict(t2, params={'response': s})); res = {}
                 elif m == 'gcode/script': await self.gcode(p['script']); res = {}
-                elif m.startswith('pause_resume/'): self.log.append(m); k = m[13:]; self.put(print_stats={'state': {'pause': 'paused', 'resume': 'printing', 'cancel': 'cancelled'}[k]}); res = {}
+                elif m.startswith('pause_resume/'):
+                    self.log.append(m)
+                    if m.endswith('resume') and 'xyz' != self.st['toolhead']['homed_axes']: raise ValueError('Must home axis first: 0.0 0.0 0.0 [0.0]')
+                    k = m[13:]; self.put(print_stats={'state': {'pause': 'paused', 'resume': 'printing', 'cancel': 'cancelled'}[k]}); res = {}
                 elif m == 'emergency_stop': self.log.append(m); self.put(webhooks={'state': 'shutdown', 'state_message': 'Shutdown due to webhooks request\nOnce the underlying issue is corrected, use the FIRMWARE_RESTART'}); res = {}
                 elif getattr(self, 'lcd', None) and m in ('blueprint_lcd/subscribe', 'blueprint_lcd/send'): res = self.lcd(m, p, send)
                 elif m == 'blueprint_lcd/cancel':

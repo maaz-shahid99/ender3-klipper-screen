@@ -56,7 +56,7 @@ def menu(s, p):
 def files(s, p):
     a, P = s.a, s.P; fs = P.files
     if not fs:
-        p.title('No files yet' if fs is not None else 'Reading files'); p.para(20, 76, 'Send one from OrcaSlicer or Mainsail and it appears here.' if fs is not None else 'One moment.', 2, M.soft, 232, 4); p.acts([('b', 'Back', s.back)]); p.hint('', 'Back', 'Back'); return
+        t, b = s.empty(); p.title(t); p.para(20, 76, b, 2, M.soft, 232, 4); p.acts([('b', 'Back', s.back)]); p.hint('', 'Back', 'Back'); return
     items, cur = s.entries(p); ids = [i[0] for i in items]; i = ids.index(cur); m = a.want_meta(cur)
     on = p.target('t', s.back)
     for it in items: p.target(it[0], it[3])
@@ -81,7 +81,7 @@ def printing(s, p):
     if m == 'heating': return heating(s, p)
     s.pause_clock(m); pct = s.percent(); L = P.left; soft = M.soft; name = pretty(P.file)[:29] if P.file else ''
     x = p.amount(12, 54, pct, 'XL'); p.first = 1; p.text(x + 4, 60, '%', 5, soft); left = hm(L) + ' left' if L is not None else 'Time not known'
-    if m == 'paused': p.text(20, 170, 'Paused for ' + hm(time.time() - s.paused_at), 3, M.hot); p.text(20, 200, left, 1, soft)
+    if m == 'paused': p.text(20, 170, ' '.join(s.pause_note()) if P.homed() else 'Motors are off', 3, M.hot); p.text(20, 200, left if P.homed() else 'This print is lost', 1, soft)
     else: p.text(20, 170, left, 3, M.ink); L is not None and p.text(20, 200, 'Ready at ' + clock(time.time() + L), 1, soft)
     (n, nt), (b, bt) = P.nozzle, P.bed; p.text(20, 344, 'Nozzle %d°' % round(n), 1, M.hot if nt and abs(n - nt) > 5 else soft); p.text(20, 364, 'Bed %d°' % round(b), 1, M.hot if bt and abs(b - bt) > 4 else soft)
     s.acts(p, s.orders(m)); p.first = 0; p.text(20, 24, name, 1, soft); p.hint('Choose', 'Press', 'Sleep')

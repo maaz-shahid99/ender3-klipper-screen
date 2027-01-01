@@ -79,6 +79,7 @@ All pages, the conversation with Klipper and the drawing engine are shared, so e
 | `tests/weak.py` | a pretend screen as slow and forgetful as the real one, also with damaged, late and missing answers |
 | `tests/shake.py`, `tests/spin.py` | random and very fast knob turns, and how long a click takes to show |
 | `tests/bare.py` | printers without a probe, bed heater, macros and so on |
+| `tests/needs.py` | every option with something missing (not homed, cold, drying, busy, paused): the right alert, and nothing sent |
 | `tests/calm.py`, `tests/audit.py` | accidental presses; every command a page can send |
 | `tests/firmware.sh` | the mainboard relay on a pretend board, for all three wirings |
 

@@ -1,6 +1,6 @@
 """The knob screen of an Ender 3 V2, V2 Neo, S1 or V3 SE as a Klipper interface."""
 import argparse, asyncio, base64, configparser, glob, json, zlib, logging, os, re, sys, tempfile, threading, time
-from . import dwin as d, screens as S
+from . import dwin as d, needs as N, screens as S
 from .minimal import MINIMAL
 from .net import Closed, Klipper, Moonraker, Refused, quote
 from .page import Page, Painter
@@ -57,6 +57,7 @@ class App:
         self.part = PartWorker(self.touch_threadsafe); self.busy = 0; self.last_input = time.time(); self.down_at = None; self.held = False; self.was = {}; self.sleeping = False; self.temps = {}; self.last_turn = 0; self.tasks = set(); self.light = None; self.sent = 0; self.last_send = 0; self.jogging = False; self.jog_to = {}; self.jogged = {}; self.job_busy = None; self.z_want = None; self.z_ok = 0; self.z_n = 0; self.is_down = False; self.down_on = None; self.mine = None; self.page_seen = None; self.page_at = 0; self.own = True; self.held_value = 0; self.marks = {}; self.waiting = False; self.hurt = False; self.cancelling = False; self.before = None; self.auto = False
         self.line = []; self.piece = 0; self.size = 0; self.heard = b''; self.answers = False; self.silent = 0; self.again = False; self.deaf = 0
         self.busy_since = 0; self.address = ''; self.asked_updates = 0
+        self.foreign = False; self.part_on = False; self.hot = 0; self.still = None; self.sending = 0; self.sent_at = 0; self.web_ok = True
 
     # ---- small helpers used by the screens ----
     @property
@@ -89,18 +90,40 @@ class App:
         for x in self.stack: x.leave()
         self.stack = [s]; self.touch()
     def notice(self, title, body): self.go(S.Confirm(self, title, body, 'OK', None, safe=False))
-    def need_home(self): self.go(S.Confirm(self, 'Not yet', 'Home the printer first, so it knows where the nozzle is.', 'Home now', self.home_all))
-    def home_all(self):
-        if self.P.drying(): return self.notice('Drying is on', 'Take the filament off the bed and stop drying first.')
-        self.run('G28', 'Homing', 'Finding the bed corner')
+    # One door for everything the printer is asked to do: see needs.py
+    def alert(self, title, body, yes=None, act=None, anyway=None):
+        """Nothing was sent. Say what is missing, with the first step as a button."""
+        if self.top.name() == 'Confirm' + title: return
+        if not act and anyway: (yes, act), anyway = anyway, None
+        self.go(S.Confirm(self, title, body, yes, act, other=anyway) if act else S.Confirm(self, title, body, 'OK', None, safe=False))
+    def do(self, what, act, *arg, skip=()):
+        """Do this if nothing is missing. Questions are asked one after the other."""
+        for n in N.NEEDS[what]:
+            m = n not in skip and n(self, *arg)
+            if m: return self.alert(*m, anyway=(n.anyway, lambda: self.do(what, act, *arg, skip=(*skip, n))) if hasattr(n, 'anyway') else None)
+        act()
+    def may(self, what, *arg):
+        """Asked again just before anything is sent: the printer may have changed since the button was pressed."""
+        m = self.missing(what, *arg)
+        if m: self.alert(*m)
+        return not m
+    def missing(self, what, *arg): return next(filter(None, (n(self, *arg) for n in N.NEEDS[what] if not hasattr(n, 'anyway'))), None)
+    def home_first(self):
+        return ('Not yet', 'Home the printer first, so it knows where the nozzle is.' + (' Take the last part off the bed before you do.' if self.part_on else ''), 'Home now', lambda: self.home_all(True))
+    def need_home(self): self.alert(*(N.place_known(self) or ('Place is lost', "The printer doesn't know where the nozzle is. Don't home with the part on the bed.")) if self.P.active else self.home_first())
+    def home_all(self, clear=False): self.do('home', lambda: self.run('G28', 'Homing', 'Finding the bed corner', need='home', then=lambda: setattr(self, 'part_on', False)), skip=(N.bed_clear,) if clear else ())
+    def load_filament(self): self.do('feed', lambda: self.go(S.Insert(self)))
+    def resume_left(self):
+        """Seconds until Klipper switches the motors off in a pause, and the print is lost. None when that is not known."""
+        g = self.P.setting('idle_timeout', 'gcode'); limit = self.P.g('idle_timeout', 'idle_timeout', 0)
+        if not self.still or not limit or g and not re.search(r'M84|M18|STEPPER', g.upper()): return None
+        return max(0, limit - (time.time() - self.still))
     def ask_stop(self): self.go(S.Confirm(self, 'Stop now?', 'Heaters and motors switch off at once. The printer needs a restart and must home again.', 'Stop now', self.estop, 'Keep going', color=S.RED))
     def ways_out(self): return [('c', 'Cancel', self.cancel), ('s', 'Emergency stop', self.ask_stop)]
     def ask_save(self, body):
         if self.top.name() != 'ConfirmSave this?': self.go(S.Confirm(self, 'Save this?', body, 'Save', self.save, 'Not now', icon='save'))
     def ready_bed(self, title, body, act):
-        if self.P.active: return self.notice('Print is running', 'This has to wait until the print has ended.')
-        if self.P.drying(): return self.notice('Drying is on', 'Take the filament off the bed and stop drying first.')
-        self.go(S.Confirm(self, title, 'Clear the bed first. ' + body, 'Start', act, icon='bed'))
+        self.do('level', lambda: self.go(S.Confirm(self, title, 'Clear the bed first. ' + body, 'Start', lambda: self.may('level') and act(), icon='bed')))
     def power_known(self):
         """Only a Raspberry Pi reports low power. Other boards say nothing, which doesn't mean it is fine."""
         return self.P.pi.get('throttled_state') is not None
@@ -127,7 +150,9 @@ class App:
     # ---- talking to the printer ----
     async def gcode(self, script, timeout=3600):
         if self.readonly: raise Refused('PREVIEW')
-        return await self.k.call('gcode/script', {'script': script}, timeout)
+        self.sending += 1
+        try: return await self.k.call('gcode/script', {'script': script}, timeout)
+        finally: self.sending -= 1; self.sent_at = time.time()
 
     def fail(self, e):
         m = str(e); low = m.lower()
@@ -135,10 +160,15 @@ class App:
         if isinstance(e, Closed): return
         if 'pause_resume' in low and ('callback' in low or 'method' in low or 'endpoint' in low): return self.notice('Not set up', dict((n, h) for n, _, h in self.P.setup())['Pause and cancel'])
         if 'must home' in low or 'home axis' in low: return self.need_home()
+        known = next((x for x in N.SAID if x[0] in low), None)
+        if known: return self.go(S.Confirm(self, known[1], known[2], 'OK', None, safe=False, other=('Details', lambda: self.go(S.Text(self, 'Details', ' '.join(m.split()))))))
         self.go(S.Confirm(self, 'Printer said no', ' '.join(m.replace('"', ' ').split())[:150], 'OK', None, safe=False))
 
-    def run(self, script, busy=None, body='', then=None, soon=False, page=None):
-        scr = None
+    def run(self, script, busy=None, body='', then=None, soon=False, page=None, *, need):
+        scr = None; need = need if isinstance(need, tuple) else (need,)
+        if not self.may(*need):
+            if page in self.stack: alert = self.stack.pop(); self.restack(self.stack[:self.stack.index(page)] + [alert])
+            return
         if not self.busy: self.before = (self.P.bed[1], self.P.nozzle[1], self.P.g('bed_mesh', 'profile_name') or '')
         if busy and not self.readonly: scr = S.Working(self, busy, body); self.go(scr)
         async def work():
@@ -170,14 +200,16 @@ class App:
             self.spawn(later())
 
     def jog(self, axis, mm):
-        P = self.P; lo, hi = P.g('toolhead', 'axis_minimum', [0] * 3)[axis], P.g('toolhead', 'axis_maximum', [235] * 3)[axis]; lo = max(0, lo) if axis == 2 or lo > -20 else lo; self.value = min(hi, max(lo, round(self.value + mm, 2)))
+        P = self.P; lo, hi = P.g('toolhead', 'axis_minimum', [0] * 3)[axis], P.g('toolhead', 'axis_maximum', [235] * 3)[axis]
+        if not self.may('move', 'xyz'[axis]): self.jog_to.clear(); self.jogged.clear(); return
+        o = P.g('gcode_move', 'homing_origin', [0] * 4)[axis]; lo = max(0 if axis == 2 or lo > -20 else lo, lo - o); hi -= max(0, o); self.value = min(hi, max(lo, round(self.value + mm, 2)))
         self.jog_to[axis] = self.jogged[axis] = self.value   # an axis and its own target always stay together
         if not self.jogging:
             async def go():
                 try:
                     while self.jog_to:
                         axis = next(iter(self.jog_to)); to = self.jog_to.pop(axis)
-                        if self.P.active or 'xyz'[axis] not in self.P.g('toolhead', 'homed_axes', ''): break
+                        if not self.may('move', 'xyz'[axis]): break
                         await self.gcode('SAVE_GCODE_STATE NAME=bp_jog\nG90\nG1 %s%.2f F%d\nRESTORE_GCODE_STATE NAME=bp_jog' % ('XYZ'[axis], to, 300 if axis == 2 else 6000))
                 except (Closed, Refused) as e: self.top.editing = False; self.fail(e)
                 finally: self.jogging = False; self.jog_to.clear(); self.loop.call_later(.6, lambda: self.jogging or (self.jogged.clear(), self.touch())); self.touch()
@@ -200,9 +232,18 @@ class App:
         self.spawn(work())
 
     def warm(self, t):
-        if self.P.nozzle[1] < t - 1: self.run('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=%d' % t)
+        if self.P.nozzle[1] < t - 1: self.run('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=%d' % t, need='any')
     def cool(self, to=0):
-        if not self.P.active: self.run('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=%d' % to)
+        if not self.P.active: self.run('SET_HEATER_TEMPERATURE HEATER=extruder TARGET=%d' % to, need='any')
+    async def heated(self, mine):
+        """Wait for the nozzle. False when the page was left, or when the heater went off: after a long wait, or by someone else."""
+        P = self.P; on = False; t = time.time()
+        while P.nozzle[0] < P.nozzle[1] - 3 or P.nozzle[1] < P.min_melt:
+            await asyncio.sleep(.3)
+            if not mine(): return False
+            on = on or P.nozzle[1] >= P.min_melt
+            if P.nozzle[1] < P.min_melt and (on or time.time() - t > 10): self.alert('Heating stopped', 'The nozzle heater was switched off, so nothing was moved. Start again when you are ready.'); return False
+        return True
     def job(self, what, busy):
         if self.job_busy: return
         self.job_busy = busy; was = self.P.job
@@ -214,12 +255,17 @@ class App:
             except (Closed, Refused) as e: self.fail(e)
             finally: self.job_busy = None; self.touch()
         self.spawn(work())
+    def no_answer(self, e, body):
+        """Moonraker starts prints, updates and restarts. Say so when it is not there."""
+        self.notice('No answer', 'Moonraker is not running, so nothing was sent. Restart the computer, or look in Mainsail.' if 'refused' in str(e).lower() else body)
     def start(self, path):
+        if not self.may('print', path): return
         async def work():
             try:
                 if self.readonly: raise Refused('PREVIEW')
                 await self.web.post('/printer/print/start?filename=' + quote(path))
-            except (Closed, Refused) as e: self.fail(e)
+            except Closed as e: self.P.active or self.no_answer(e, 'The print may still start. Watch the printer before you try again.')
+            except Refused as e: self.fail(e)
             except UnicodeEncodeError: self.notice('Odd file name', 'This name has letters that cannot be sent. Rename the file and try again.')
         self.spawn(work())
     def cancel(self):
@@ -244,7 +290,8 @@ class App:
             self.touch()
         self.spawn(work())
     def estop(self): self.spawn(self.quiet('emergency_stop')) if not self.readonly else self.fail(Refused('PREVIEW'))
-    def restart(self, g):
+    def restart(self, g, need='any'):
+        if not self.may(need): return
         if self.readonly: return self.fail(Refused('PREVIEW'))
         async def work():
             await self.announce('Restarting', 'Klipper reads its settings again.' if g == 'RESTART' else 'Klipper and the printer board start again.')
@@ -262,7 +309,9 @@ class App:
         try: await self.web.post('/machine/services/restart?service=klipper')
         except (Closed, Refused) as e: self.home(); self.fail(e)
     def save(self, first=''):
+        if not self.may('save'): return
         if self.readonly: return self.fail(Refused('PREVIEW'))
+        if first: self.nudge = 0
         async def work():
             await self.announce('Saving', 'Klipper stores this and restarts. The screen stands still meanwhile.')
             try: await self.gcode(first + 'SAVE_CONFIG')
@@ -275,13 +324,15 @@ class App:
         while (self.dirty.is_set() or self.waiting or not self.idle) and time.time() - t < 4: await asyncio.sleep(.02)
         await asyncio.sleep(.12)   # the last bytes are still on the cable
     def machine(self, what):
+        if not self.may('restart'): return
         async def work():
             try:
                 if self.readonly: raise Refused('PREVIEW')
                 await self.web.post('/machine/' + what)
-            except (Closed, Refused) as e: self.fail(e)
+            except Closed as e: 'refused' in str(e).lower() and self.no_answer(e, '')   # otherwise it is already going down
+            except Refused as e: self.fail(e)
         self.spawn(work())
-    def save_nudge(self): self.nudge = 0; self.save('Z_OFFSET_APPLY_PROBE\n' if self.P.has_probe else 'Z_OFFSET_APPLY_ENDSTOP\n')
+    def save_nudge(self): self.save('Z_OFFSET_APPLY_PROBE\n' if self.P.has_probe else 'Z_OFFSET_APPLY_ENDSTOP\n')
 
     def set(self, k, v):
         self.conf[k] = v; self.saved.update({x: self.conf[x] for x in ('brightness', 'sleep_brightness', 'sleep_print', 'sleep_dry', 'sleep_idle', 'sleep_dark', 'knob_reversed', 'clicks', 'pictures', 'theme')}); self.remember()
@@ -316,11 +367,13 @@ class App:
         if self.update_ready(): n = len(self.versions.get('commits_behind') or []); return 'Update ready', '%s is out%s.' % (self.versions.get('remote_version', 'A new version'), ', %d changes' % n if n > 1 else '')
         return 'Up to date', 'Also shown in the update list of Mainsail or Fluidd.'
     def update_now(self):
+        if not self.may('update'): return
         if self.readonly: return self.fail(Refused('PREVIEW'))
         async def work():
             await self.announce('Updating', 'Downloading the new version. The screen comes back by itself.', 60)
             try: await self.web.post('/machine/update/client?name=blueprint')
-            except Closed: pass   # it restarts us
+            except Closed as e:   # it restarts us
+                if 'refused' in str(e).lower(): self.home(); self.no_answer(e, '')
             except Refused as e: self.home(); self.fail(e)
         self.spawn(work())
 
@@ -378,10 +431,10 @@ class App:
             for p in [p for p, m in self.marks.items() if new.get(p) != m]:   # another file under the same name
                 if (getattr(self.part, 'name', None) or ('',))[0] == p: self.part.name = None   # drawn again, also when the size is the same
                 self.P.meta.pop(p, None); self.fronts.pop(p, None); self.asked = {x for x in self.asked if x != p and not (isinstance(x, tuple) and x[1][0] == p)}; self.photos = {k: v for k, v in self.photos.items() if k[0] != p}
-            self.marks = new; self.P.files = f; self.touch()
+            self.marks = new; self.P.files = f; self.web_ok = True; self.touch()
             h = await self.web.get('/server/history/list?limit=200&order=asc'); self.hist = {j['filename']: j['total_duration'] for j in h['jobs'] if j['status'] == 'completed'}
             self.P.totals = (await self.web.get('/server/history/totals'))['job_totals']
-        except (Closed, Refused, KeyError, TypeError, AttributeError) as e: log.info('files: %s', e)
+        except (Closed, Refused, KeyError, TypeError, AttributeError) as e: log.info('files: %s', e); self.web_ok = not isinstance(e, Closed); self.touch()
 
     async def local_file(self, path):
         real = self.P.g('virtual_sdcard', 'file_path', '')
@@ -472,7 +525,7 @@ class App:
                     if st == 'ready': break
                     self.P.link = 'startup' if st == 'startup' else 'error'; self.P.merge({'webhooks': {'state': st, 'state_message': i['state_message']}}); await self.relay_on(); self.sync(); self.touch(); await asyncio.sleep(1)
                 c = await self.k.call('objects/query', {'objects': {'configfile': ['settings']}}); self.P.cfg = c['status']['configfile'].get('settings', {})
-                r = await self.k.call('objects/subscribe', {'objects': WATCH, 'response_template': {'m': 'st'}}); self.P.s = {}; self.P.merge(r['status']); self.P.link = 'ready'; await self.k.call('gcode/subscribe_output', {'response_template': {'m': 'out'}}); await self.relay_on(); self.sync(); self.touch(); log.info('connected')
+                r = await self.k.call('objects/subscribe', {'objects': {**WATCH, **{x: None for x in self.P.sensors}}, 'response_template': {'m': 'st'}}); self.P.s = {}; self.P.merge(r['status']); self.P.link = 'ready'; await self.k.call('gcode/subscribe_output', {'response_template': {'m': 'out'}}); await self.relay_on(); self.sync(); self.touch(); log.info('connected')
                 await self.k.task
             except (OSError, Closed, Refused, asyncio.TimeoutError, asyncio.IncompleteReadError) as e: log.info('connection: %s', e)
             except Exception: log.exception('connection')
@@ -502,6 +555,20 @@ class App:
         self.hurt = False
         if root in (S.Loading, S.Offline, S.Error, S.Restarting): self.home()
         job, old = P.job, self.was.get('job'); self.was['job'] = job
+        # Klipper's own word for moving or waiting for heat is 'Printing', whoever asked for it
+        at, before = P.g('idle_timeout', 'state', 'Idle'), self.was.get('moving'); self.was['moving'] = at
+        if at == 'Printing':
+            self.still = None
+            if before != at: self.foreign = not (self.sending or self.busy or self.jogging or self.cancelling or time.time() - self.sent_at < 1.5)
+        else:
+            self.foreign = False
+            if before == 'Printing': self.still = time.time()
+        if P.active: self.foreign = False
+        if job == 'printing' and P.nozzle[1]: self.hot = P.nozzle[1]
+        home = P.homed()
+        if job != old and job in ('complete', 'cancelled', 'error'): self.part_on = True
+        elif home and self.was.get('home') is False and not P.active: self.part_on = False   # homed since, so it was clear
+        self.was['home'] = home
         if job in ('printing', 'paused'):
             self.want_meta(P.file); self.was['snap'] = {'file': P.file, 'dur': P.g('print_stats', 'print_duration'), 'mm': P.g('print_stats', 'filament_used'), 'g': (P.meta.get(P.file) or {}).get('filament_weight_total')}
             if old not in ('printing', 'paused'): self.nudge = 0; self.wake(); self.home(); self.spawn(self.load_files())
@@ -516,8 +583,9 @@ class App:
             elif job == 'error': self.notice('Print stopped', P.g('print_stats', 'message', '')[:150] or 'Klipper stopped the print.')
             self.touch()
         mp = bool(P.g('manual_probe', 'is_active', False))
-        if mp != self.was.get('mp', False):
-            self.was['mp'] = mp
+        old = self.was.get('mp'); self.was['mp'] = mp
+        if mp != bool(old):
+            self.was['mp0'] = old is None   # it ran already when this program came
             if mp: self.wake(); self.restack([s for s in self.stack if type(s) is not S.Working]); self.go(S.ZOffset(self))
             else: self.restack([s for s in self.stack if type(s) is not S.ZOffset])
         dr = P.drying(); dry = dr is not None; s = self.saved.get('dry')
